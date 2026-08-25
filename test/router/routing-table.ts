@@ -35,7 +35,7 @@ import type { CreateSessionOptions } from "../../src/omnigent/client.ts";
  * rather than whatever the machine running the tests happens to keep in `~/dev`.
  */
 export const PROJECTS_ROOT = mkdtempSync(join(tmpdir(), "bob-projects-"));
-export const PROJECT_DIRS = ["website", "pipeline", "notes"];
+export const PROJECT_DIRS = ["website", "pipeline", "notes", "mac-setup"];
 
 /** Creates the fixture projects the placement rows name. Call once, before the rows run. */
 export function setupProjectDirs(): void {
@@ -159,6 +159,153 @@ export const ROUTING_TABLE: RoutingCase[] = [
       },
     ],
     expect: { action: "new", cwd: "HOME_DIR" },
+  },
+  {
+    // Regression (2026-08-25, real use): "Monologue doesn't start at login" had just been
+    // fixed and spoken about, and one minute later "I have the same login start issue with
+    // another application called Divvy" opened a NEW session in the same project. "same" and
+    // "another" mean nothing except relative to that exchange — they are the reference back —
+    // but the router read a second application as a subject of its own and fell out of
+    // FOLLOW-UP, then out of CONTENT MATCH because the session was about Monologue, not Divvy.
+    // The warm context (which mechanism, which registry, which conventions) was rebuilt from
+    // scratch in the new session. The distractor pool matters: with the login-item session as
+    // the only candidate the misroute did not reproduce; the real pool had nineteen.
+    name: "a new instance of the problem just solved is a follow-up — 'another' points back",
+    sessions: [
+      session({
+        id: "sess-login-items",
+        // Untitled on purpose: the session was minutes old and titling had not caught up —
+        // the router only had the workspace and the spoken tail to recognise it by.
+        title: null,
+        workspace: join(PROJECTS_ROOT, "mac-setup"),
+        updated_at: minutesAgo(1),
+      }),
+      subtitleSession,
+      invoiceSession,
+      session({ id: "sess-calendar", title: "calendar tidy-up", updated_at: minutesAgo(90) }),
+    ],
+    spoken: [
+      spoke("sess-login-items", "Megvan a hiba és javítva van.", minutesAgo(2)),
+      spoke(
+        "sess-login-items",
+        "Most felvettem a Monologue-ot a bejelentkezési elemek közé, tehát a következő újraindítástól magától elindul.",
+        minutesAgo(1),
+      ),
+      spoke("sess-subtitles", "The subtitle timing is fixed.", minutesAgo(240)),
+      spoke("sess-calendar", "Calendar is tidy.", minutesAgo(90)),
+    ],
+    utterance:
+      "So I have the same login start issue with another application called Divvy. This is an app that I use for resizing my windows",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-login-items",
+        request:
+          "I have the same login start issue with another application called Divvy — the app I use for resizing my windows",
+        ack: "ok",
+      },
+    ],
+    expect: { action: "continue", session_id: "sess-login-items" },
+  },
+  {
+    // Regression (2026-08-25, the same incident's first half): the follow-up arrived cut in
+    // two — "And I have the same" — and was rightly clarified ("the same what?"). The answer
+    // was then routed as if it stood alone, which it cannot: alone it names an app and says
+    // nothing about login items. The fragment that provoked the clarify was an in-window
+    // follow-up to the session that had just spoken; its completion inherits that. Between
+    // the clarify and the answer sat a second clarified utterance — pure dictation noise —
+    // exactly as in the incident: the linkage has to reach past it, not just to the
+    // immediately preceding exchange.
+    name: "the answer to a clarify is routed with the fragment it completes, not alone",
+    sessions: [
+      session({
+        id: "sess-login-items",
+        // Untitled, as in the incident: minutes old, titling not yet caught up.
+        title: null,
+        workspace: join(PROJECTS_ROOT, "mac-setup"),
+        updated_at: minutesAgo(2),
+      }),
+      subtitleSession,
+      invoiceSession,
+      session({ id: "sess-calendar", title: "calendar tidy-up", updated_at: minutesAgo(90) }),
+    ],
+    spoken: [
+      spoke("sess-login-items", "Megvan a hiba és javítva van.", minutesAgo(3)),
+      spoke(
+        "sess-login-items",
+        "Most felvettem a Monologue-ot a bejelentkezési elemek közé, tehát a következő újraindítástól magától elindul.",
+        minutesAgo(2),
+      ),
+      spoke("sess-subtitles", "The subtitle timing is fixed.", minutesAgo(240)),
+      spoke("sess-calendar", "Calendar is tidy.", minutesAgo(90)),
+    ],
+    decisions: [
+      {
+        ts: new Date(minutesAgo(4) * 1000).toISOString(),
+        utterance:
+          "Monologue, my dictation app, doesn't start when I log in. Check the mac-setup configuration",
+        context_digest: "1 candidate",
+        decision: {
+          action: "new",
+          cwd: join(PROJECTS_ROOT, "mac-setup"),
+          request:
+            "Monologue, my dictation app, doesn't start when I log in. Check the mac-setup configuration",
+          ack: "New session: mac-setup.",
+        },
+        latency_ms: 1200,
+        model: "claude-opus-5",
+        target_session_id: "sess-login-items",
+        executed: true,
+        pending_id: "pending_monologue",
+        reachback: false,
+        peeked: false,
+        fallback: false,
+      },
+      {
+        ts: new Date(minutesAgo(2) * 1000).toISOString(),
+        utterance: "And I have the same",
+        context_digest: "4 candidates",
+        decision: {
+          action: "clarify",
+          question: "Sorry, I didn't catch the end of that — the same what?",
+        },
+        latency_ms: 1100,
+        model: "claude-opus-5",
+        target_session_id: null,
+        executed: false,
+        pending_id: null,
+        reachback: false,
+        peeked: false,
+        fallback: false,
+      },
+      {
+        ts: new Date(minutesAgo(1) * 1000).toISOString(),
+        utterance: "So the main idea of the song should be a matter of intention or",
+        context_digest: "4 candidates",
+        decision: {
+          action: "clarify",
+          question: "Sorry, I lost you there — what should the song be about, and where does this belong?",
+        },
+        latency_ms: 1050,
+        model: "claude-opus-5",
+        target_session_id: null,
+        executed: false,
+        pending_id: null,
+        reachback: false,
+        peeked: false,
+        fallback: false,
+      },
+    ],
+    utterance: "With Divvy, the app that I use for resizing my windows",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-login-items",
+        request: "And I have the same with Divvy, the app that I use for resizing my windows",
+        ack: "ok",
+      },
+    ],
+    expect: { action: "continue", session_id: "sess-login-items" },
   },
   {
     name: "content match wakes a sleeping session over a fresher unrelated one",
