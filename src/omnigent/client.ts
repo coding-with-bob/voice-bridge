@@ -71,6 +71,16 @@ export const CLAUDE_NATIVE_HARNESS = "claude-native";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/** What one page asks for. Well above the server's default 20, well inside a sane response. */
+const SESSION_PAGE_SIZE = 100;
+
+/**
+ * A cap on the walk, not a horizon: a pool that never reports `has_more: false` must still
+ * terminate. Raising it is a decision about how far back the router may see, so it is made
+ * here rather than by whatever the pool happens to have grown to.
+ */
+const MAX_SESSION_PAGES = 10;
+
 export class OmnigentClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
@@ -93,14 +103,43 @@ export class OmnigentClient {
     }
   }
 
+  /**
+   * The whole pool, not the first page of it.
+   *
+   * Omnigent pages by cursor (`after` + `has_more`) and its default page is 20 — a page
+   * size that reads like a horizon. Everything downstream filters against this list: the
+   * router's 14-day candidate window, and the reach-back check that a ledger hit is still
+   * addressable. Taking the first page as the pool silently shortened both, and shortened
+   * reach-back to nothing, since a session old enough to need reach-back is exactly one the
+   * first page no longer holds. `limit` is a ceiling on what comes back, not the page size.
+   */
   async listSessions(options: { includeArchived?: boolean; limit?: number } = {}): Promise<
     PoolSession[]
   > {
-    const query = new URLSearchParams();
-    if (options.includeArchived) query.set("include_archived", "true");
-    if (options.limit !== undefined) query.set("limit", String(options.limit));
-    const suffix = query.size > 0 ? `?${query}` : "";
-    return parseSessionList(await this.request("GET", `/v1/sessions${suffix}`));
+    const sessions: PoolSession[] = [];
+    let after: string | undefined;
+
+    for (let page = 0; page < MAX_SESSION_PAGES; page += 1) {
+      const room =
+        options.limit === undefined ? SESSION_PAGE_SIZE : options.limit - sessions.length;
+      if (room <= 0) break;
+
+      const query = new URLSearchParams();
+      if (options.includeArchived) query.set("include_archived", "true");
+      query.set("limit", String(Math.min(SESSION_PAGE_SIZE, room)));
+      if (after !== undefined) query.set("after", after);
+
+      const payload = await this.request<unknown>("GET", `/v1/sessions?${query}`);
+      sessions.push(...parseSessionList(payload));
+
+      const cursor = nextPageCursor(payload);
+      // A cursor that has not moved would fetch the same page forever; the cap alone would
+      // turn that into ten duplicated pages rather than a stop.
+      if (cursor === null || cursor === after) break;
+      after = cursor;
+    }
+
+    return sessions;
   }
 
   async createSession(options: CreateSessionOptions): Promise<{ id: string }> {
@@ -283,6 +322,17 @@ export class OmnigentClient {
     }
     return (await safeJson(response)) as T;
   }
+}
+
+/**
+ * Where the next page starts, or null when the walk is over. A page that claims more but
+ * cannot say where it ended is treated as the end — guessing a cursor would re-read a page.
+ */
+function nextPageCursor(payload: unknown): string | null {
+  if (payload === null || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  if (record.has_more !== true) return null;
+  return typeof record.last_id === "string" && record.last_id !== "" ? record.last_id : null;
 }
 
 async function safeJson(response: Response): Promise<unknown> {

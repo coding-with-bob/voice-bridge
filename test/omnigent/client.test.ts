@@ -60,6 +60,37 @@ describe("health", () => {
   });
 });
 
+/**
+ * A pool served the way the server serves it: cursor pages, `has_more`, `last_id`.
+ * `stuck` reproduces a server whose cursor never advances — the loop must not ride it.
+ */
+function pagingClient(total: number, options: { stuck?: boolean } = {}) {
+  const calls: string[] = [];
+  const ids = Array.from({ length: total }, (_, index) => `conv_${index + 1}`);
+  const client = new OmnigentClient({
+    baseUrl: "http://127.0.0.1:6767",
+    fetch: async (url) => {
+      calls.push(url);
+      const query = new URL(url).searchParams;
+      const after = query.get("after");
+      const limit = Number(query.get("limit") ?? "20");
+      const start = options.stuck || after === null ? 0 : ids.indexOf(after) + 1;
+      const page = ids.slice(start, start + limit);
+      return new Response(
+        JSON.stringify({
+          object: "list",
+          data: page.map((id) => ({ id, status: "idle", created_at: 1, title: id })),
+          first_id: page[0] ?? null,
+          last_id: page.at(-1) ?? null,
+          has_more: options.stuck || start + page.length < ids.length,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+  });
+  return { client, calls };
+}
+
 describe("listSessions", () => {
   test("reads the pool and parses each entry", async () => {
     const { client, calls } = stubClient({
@@ -70,6 +101,61 @@ describe("listSessions", () => {
     expect(sessions[0]!.title).toBe("t");
     expect(calls[0]!.method).toBe("GET");
     expect(calls[0]!.url).toContain("/v1/sessions");
+  });
+
+  test("asks for a full page rather than inheriting the server's default", async () => {
+    const { client, calls } = pagingClient(10);
+    await client.listSessions();
+    expect(calls[0]).toContain("limit=100");
+  });
+
+  test("pages past the first page instead of taking it as the pool", async () => {
+    const { client, calls } = pagingClient(250);
+    const sessions = await client.listSessions();
+    expect(sessions).toHaveLength(250);
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toContain("after=conv_100");
+    expect(calls[2]).toContain("after=conv_200");
+  });
+
+  test("stops as soon as the server reports no more", async () => {
+    const { client, calls } = pagingClient(10);
+    expect(await client.listSessions()).toHaveLength(10);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("an explicit limit is a ceiling, not a page size", async () => {
+    const { client, calls } = pagingClient(250);
+    expect(await client.listSessions({ limit: 5 })).toHaveLength(5);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("limit=5");
+  });
+
+  test("a ceiling above one page is still filled by paging", async () => {
+    const { client, calls } = pagingClient(250);
+    expect(await client.listSessions({ limit: 150 })).toHaveLength(150);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain("limit=50");
+  });
+
+  test("a cap bounds a pool that never says it is done", async () => {
+    const { client, calls } = pagingClient(100_000);
+    const sessions = await client.listSessions();
+    expect(calls).toHaveLength(10);
+    expect(sessions).toHaveLength(1000);
+  });
+
+  test("a cursor that does not advance ends the walk rather than looping on it", async () => {
+    const { client, calls } = pagingClient(250, { stuck: true });
+    await client.listSessions();
+    expect(calls).toHaveLength(2);
+  });
+
+  test("carries include_archived onto every page", async () => {
+    const { client, calls } = pagingClient(250);
+    await client.listSessions({ includeArchived: true });
+    expect(calls).toHaveLength(3);
+    for (const call of calls) expect(call).toContain("include_archived=true");
   });
 });
 

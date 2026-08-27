@@ -81,6 +81,13 @@ pool becomes a routing candidate forever. The invariant that matters is unchange
 Omnigent API lives outside this module.** (HTTP in general does live elsewhere — the
 ElevenLabs engine speaks to its own API. The rule is about one platform, not one protocol.)
 
+- `listSessions()` returns **the whole pool, walked page by page** (cursor `after` + `has_more`,
+  100 per page, capped at ten pages), not the server's default first page of 20. The horizon
+  downstream is the router's candidate window and nothing else: taking the first page as the pool
+  silently shortened that window to whatever twenty sessions happened to cover, and shortened
+  reach-back to nothing, since a session old enough to need reach-back is exactly one the first
+  page no longer holds. `limit` is a ceiling on the result, not the page size.
+
 - `terminal_launch_args` carries `--permission-mode` / `--append-system-prompt`.
   **Verified live on 2026-08-15** (M2 risk probe): a marker planted via `--append-system-prompt`
   came back from the spawned session, so C6 uses this path and needs no first-message fallback.
