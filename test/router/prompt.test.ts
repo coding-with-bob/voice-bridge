@@ -23,6 +23,7 @@ const context = (overrides: Partial<RoutingContext> = {}): RoutingContext => ({
   },
   interruption: null,
   ledger_matches: [],
+  ledger_miss: null,
   peeks: [],
   recent_exchanges: [],
   projects_root: "/Users/sam/dev",
@@ -288,7 +289,18 @@ describe("buildUserPrompt", () => {
   test("says nothing about peeks or the ledger until a round has actually happened", () => {
     const prompt = buildUserPrompt(context(), "x", NOW);
     expect(prompt).not.toContain("FOUND IN THE SPOKEN LEDGER");
+    expect(prompt).not.toContain("SEARCHED THE SPOKEN LEDGER");
     expect(prompt).not.toContain("TRANSCRIPT EXTRACTS");
+  });
+
+  test("a lookup that found nothing is said out loud, with the query and a no-retry instruction", () => {
+    const prompt = buildUserPrompt(context({ ledger_miss: "Faraday cage" }), "x", NOW);
+    expect(prompt).toContain('SEARCHED THE SPOKEN LEDGER for "Faraday cage"');
+    expect(prompt).toContain("nothing matched");
+    // The instruction that breaks the identical-re-ask loop: decide, don't look again.
+    expect(prompt).toContain("do not ask for another lookup");
+    // And the decision it owes for a remembering request: an honest question, not amnesia.
+    expect(prompt).toContain("cannot find it");
   });
 
   test("renders ledger matches with the lines that surfaced them", () => {

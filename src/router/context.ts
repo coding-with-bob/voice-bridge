@@ -59,6 +59,12 @@ export interface RoutingContext {
   candidates: CandidateSession[];
   /** Added by a ledger reach-back round; empty until one happens. */
   ledger_matches: LedgerMatch[];
+  /**
+   * The query of a reach-back that surfaced nothing new; null until that happens. Without
+   * this the re-ask after a miss is byte-identical to the first round, and the model's only
+   * remaining move is the second lookup the contract refuses (the 2026-08-27 fallback).
+   */
+  ledger_miss: string | null;
   /** Added by a tier-3 peek round; empty until one happens. */
   peeks: PeekExtract[];
   /** The dialogue so far, derived from the two event logs — never stored anywhere. */
@@ -128,6 +134,7 @@ export function buildContext(input: ContextInput): RoutingContext {
   return {
     candidates,
     ledger_matches: [],
+    ledger_miss: null,
     peeks: [],
     recent_exchanges: buildExchanges({
       decisions: input.decisions ?? [],

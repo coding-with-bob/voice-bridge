@@ -18,7 +18,7 @@ import type { RoutingContext } from "./context.ts";
  * Bumped whenever the wording changes. The live regression run records it next to the model
  * id, so a table result can be attributed to a specific prompt rather than to "the router".
  */
-export const PROMPT_VERSION = "2026-08-25.2";
+export const PROMPT_VERSION = "2026-08-28.1";
 
 /**
  * How much of the cut answer the router is shown. It needs enough to recognise what the
@@ -81,6 +81,7 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
       ? "(none — the pool is empty)"
       : context.candidates.map(describeCandidate).join("\n"),
     ...ledgerSection(context),
+    ...ledgerMissSection(context),
     ...peekSection(context),
     "",
     `PROJECT DIRECTORIES — the absolute path of each is ${context.projects_root}/<name>,`,
@@ -197,6 +198,18 @@ function ledgerSection(context: RoutingContext): string[] {
         return `${header}\n${lines}`;
       })
       .join("\n"),
+  ];
+}
+
+/** Only rendered after a reach-back that surfaced nothing: the miss, said out loud. */
+function ledgerMissSection(context: RoutingContext): string[] {
+  if (context.ledger_miss === null) return [];
+  return [
+    "",
+    `SEARCHED THE SPOKEN LEDGER for "${context.ledger_miss}" — nothing matched beyond what the candidate list already shows.`,
+    "  There is no hidden session to reach back to. Decide with what you see, and do not ask for another lookup. " +
+      "If the person is asking to resume or recall that earlier conversation, say in a clarify, in your own words, " +
+      "that you cannot find it — a new session would not remember it either.",
   ];
 }
 

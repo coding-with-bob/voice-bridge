@@ -411,6 +411,9 @@ function withLedgerMatches(
     alreadyOffered: addressableIds(context),
     now,
   });
+  // A miss must change the prompt, or the re-ask is byte-identical to the round that asked
+  // for the lookup and the model's only move left is the second lookup the contract refuses.
+  if (matches.length === 0) return { ...context, ledger_miss: query };
   return { ...context, ledger_matches: [...context.ledger_matches, ...matches] };
 }
 
