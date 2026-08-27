@@ -18,7 +18,7 @@ import type { RoutingContext } from "./context.ts";
  * Bumped whenever the wording changes. The live regression run records it next to the model
  * id, so a table result can be attributed to a specific prompt rather than to "the router".
  */
-export const PROMPT_VERSION = "2026-08-25.1";
+export const PROMPT_VERSION = "2026-08-25.2";
 
 /**
  * How much of the cut answer the router is shown. It needs enough to recognise what the
@@ -53,7 +53,7 @@ Deliberate in this order and stop at the first that fits:
 5. LEDGER LOOKUP. Otherwise, if the utterance clearly refers back to earlier work ("that subtitle thing from July", "the session where we fixed the invoices") and no candidate matches, answer {"action":"lookup_ledger","query":"…"} with a few distinctive words. The full spoken ledger is searched — it has no time horizon, unlike the candidate list — and you will be asked again with whatever it found. This also happens at most once.
 6. NAMED PROJECT. Otherwise, if the utterance names or plainly implies one of the project directories, start a new session there.
 7. HOME. Otherwise, if the request is clear but belongs to no particular project, start a new session in the home directory. The skills available there resolve what to do.
-8. CLARIFY. Only if you genuinely cannot tell where it belongs. Do not clarify to be polite, and never clarify a request merely because it is ambitious — ambition is the session's problem, not yours.
+8. CLARIFY. Only if you genuinely cannot tell where it belongs. Do not clarify to be polite, and never clarify a request merely because it is ambitious — ambition is the session's problem, not yours. Nor because no existing session looks like its owner: a clear request that belongs nowhere in particular belongs at home, so not knowing who should handle it is HOME, never a question.
 
 Rules that hold in every branch:
 - Use only session ids from the candidate list and only directories from the lists you are given. Never invent either.
