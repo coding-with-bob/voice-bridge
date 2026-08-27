@@ -56,6 +56,12 @@ export interface RoutingExpectation {
    */
   cwd?: string;
   reachback?: boolean;
+  /**
+   * Asserted in both modes when set. A clarify row that expects `fallback: false` demands
+   * the model's own question, spoken for the reason the model chose — not the deterministic
+   * shrug the contract falls back to when the rounds run out.
+   */
+  fallback?: boolean;
   /** The model the session is actually born on — config default when the row expects none. */
   model?: string;
   /** Words the request must not still carry: naming a model is not part of the work. */
@@ -565,6 +571,31 @@ export const ROUTING_TABLE: RoutingCase[] = [
     utterance: "do the thing with the stuff from before",
     scripted: [{ action: "clarify", question: "Melyikre gondolsz?" }],
     expect: { action: "clarify" },
+  },
+  {
+    // Regression (2026-08-27, real use): "do you remember the Faraday cage discussion?"
+    // ended in the deterministic fallback. The immediate cause was the truncated pool
+    // discarding the lookup's hits (fixed in c3d748e), but the shape it exposed is general:
+    // after a lookup that finds nothing the re-ask was byte-identical to the first round, so
+    // the model's only remaining move was a second lookup — which the contract refuses. A
+    // genuine miss must be said to the model, and the decision it then owes is an honest
+    // question in its own words: for "do you remember", a fresh session that remembers
+    // nothing is no answer, and neither is the generic fallback shrug.
+    name: "a reach-back that finds nothing becomes an honest question, not a fallback",
+    sessions: [
+      session({ id: "sess-fresh", title: "calendar tidy-up", updated_at: minutesAgo(5) }),
+    ],
+    spoken: [spoke("sess-fresh", "Calendar is tidy.", minutesAgo(5))],
+    utterance:
+      "We had a discussion about the Faraday cage a while ago. Do you remember that discussion?",
+    scripted: [
+      { action: "lookup_ledger", query: "Faraday cage" },
+      {
+        action: "clarify",
+        question: "I can't find a Faraday cage discussion in what I've spoken — where did we have it?",
+      },
+    ],
+    expect: { action: "clarify", fallback: false },
   },
   {
     name: "a ledger reach-back reaches a session the window had hidden",

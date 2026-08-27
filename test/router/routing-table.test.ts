@@ -79,6 +79,10 @@ function assertRow(testCase: RoutingCase, outcome: RunOutcome, live: boolean): v
     expect(result.reachback).toBe(testCase.expect.reachback);
   }
 
+  if (testCase.expect.fallback !== undefined) {
+    expect(result.fallback).toBe(testCase.expect.fallback);
+  }
+
   // A clarify must never have touched the pool, whatever route it took to get there.
   if (testCase.expect.action === "clarify") {
     expect(outcome.messages).toEqual([]);
