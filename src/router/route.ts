@@ -169,7 +169,7 @@ async function routeUnderLock(
   }
 
   const spoken = spokenWithRepair(spokenTextOf(decision), repair, deps.config);
-  const reach = describeReachback(decision, targetSessionId, attempt, deps);
+  const reach = describeReachback(decision, targetSessionId, attempt);
 
   const entry: DecisionLogEntry = {
     ts: now().toISOString(),
@@ -421,21 +421,20 @@ function withLedgerMatches(
  * A reach-back is a `continue` to a session the candidate window had hidden. Tagging it is
  * what makes the pattern visible later: a run of reach-backs to the same transcript says
  * value is stranded there that should have been produced into files (D9).
+ *
+ * The ledger is the only door to a hidden session, so a ledger match IS the reach-back
+ * test: buildContext drops out-of-window sessions from the candidates, and the
+ * executability gate refuses any target that is neither a candidate nor a ledger match.
  */
 function describeReachback(
   decision: RouterDecision,
   targetSessionId: string | null,
   attempt: Attempt,
-  deps: RouteDeps,
 ): { reachback: boolean; reason?: string } {
   if (decision.action !== "continue" || targetSessionId === null) return { reachback: false };
 
-  const windowMinutes = deps.config.candidate_window_days * 24 * 60;
   const fromLedger = attempt.context.ledger_matches.find((match) => match.id === targetSessionId);
-  const stale = attempt.context.candidates.find(
-    (candidate) => candidate.id === targetSessionId && candidate.minutes_since_active > windowMinutes,
-  );
-  if (fromLedger === undefined && stale === undefined) return { reachback: false };
+  if (fromLedger === undefined) return { reachback: false };
 
   const modelReason = decision.candidates?.find(
     (candidate) => candidate.session_id === targetSessionId,
