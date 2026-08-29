@@ -247,6 +247,24 @@ describe("ledger reach-back", () => {
     expect(logOf()[0]!.reachback_reason).toBeUndefined();
   });
 
+  test("a hidden session cannot be continued without a lookup — the ledger is the only door", async () => {
+    // "july" exists in the pool but the candidate window hides it, so without a
+    // lookup round it is not addressable and the executability gate refuses the
+    // decision. This is the invariant that lets describeReachback treat a ledger
+    // match as the ONLY reach-back path: a target is either an in-window
+    // candidate or a ledger match — never an out-of-window candidate.
+    const { deps, messages } = harness({
+      sessions: [july, recent],
+      answers: [{ action: "continue", session_id: "july", request: "r", ack: "a" }],
+    });
+    const result = await route("that subtitle thing from July", deps);
+
+    expect(result.fallback).toBe(true);
+    expect(result.fallback_reason).toContain("july");
+    expect(messages).toEqual([]); // refused before any side effect
+    expect(logOf()[0]!.reachback).toBe(false);
+  });
+
   test("a lookup that finds nothing still lets the router answer", async () => {
     const { deps, model } = harness({
       sessions: [recent],
