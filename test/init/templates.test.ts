@@ -58,6 +58,15 @@ describe("CONFIG_TEMPLATE", () => {
     for (const key of CONFIG_TEMPLATE_KEYS) expect(CONFIG_TEMPLATE).toContain(`${key}:`);
   });
 
+  test("and the list is the whole schema, so a new key cannot skip the template", () => {
+    // The check above only held the template to whatever this list happened to name, so a key
+    // added to the schema could be documented nowhere and nothing would fail. `bob init`
+    // promises a home in which every key is present; this is what holds it to that.
+    const everyKey = [...Object.keys(DEFAULT_CONFIG), "home_dir"].sort();
+    const listed: string[] = [...CONFIG_TEMPLATE_KEYS];
+    expect(listed.sort()).toEqual(everyKey);
+  });
+
   test("documents owner_name, the name sessions speak to", () => {
     expect(CONFIG_TEMPLATE_KEYS).toContain("owner_name");
   });

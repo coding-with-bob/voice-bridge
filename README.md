@@ -17,7 +17,11 @@ over HTTP, never patched, so an upgrade is a reinstall plus a `bob doctor` run r
 merge. And the bridge starts nothing that keeps running — the only long-lived processes are
 Omnigent's own server and host daemon, and they are acceptable precisely because the server binds
 loopback only, which is why `bob doctor` re-verifies the bind on every run instead of trusting
-the config file that asked for it.
+the config file that asked for it. One process does outlive a `bob route`, and only one: after
+asking a session to compact itself the router leaves behind a watch that looks twice and exits
+within three minutes ([below](#a-full-session-is-not-a-place-to-put-more-work)). It is bounded by
+construction — no socket, no state, no model call — but it is a process, so it is named here
+rather than hidden behind the rule.
 
 **The picture page.** The diagram above is the cover of
 [the full picture page](https://coding-with-bob.github.io/voice-bridge/voice-bridge-visual.html) —
@@ -101,10 +105,13 @@ minute:
 - `default_voice` — `say:Samantha` out of the box, a macOS system voice that needs no key at all
   (`say -v ?` lists what your machine has, including other languages). `elevenlabs:<voice-id>` is
   the upgrade, and [Voice](#4-voice-optional-but-the-point) is how to wire it.
-- The four sentences the bridge speaks **for itself**, never through a session:
-  `clarify_fallback_text`, `correction_undone_text`, `correction_blocked_text` and
-  `correction_asleep_text`. They are ordinary config strings with plain-English defaults — set
-  them to whatever language you actually talk to the machine in (mine are Hungarian).
+- The eight sentences the bridge speaks **for itself**, never through a session:
+  `clarify_fallback_text`, the three `correction_*_text` sentences (`undone`, `blocked`,
+  `asleep`), and the four `saturation_*_text` ones (`diverted`, `compacted`, `compact_failed`,
+  `asleep`). They are ordinary config strings with plain-English defaults — set them to whatever
+  language you actually talk to the machine in (mine are Hungarian). Keep the word *session*
+  untranslated in all of them: it is what makes "I started a new session" and "I sent it to the
+  session" distinguishable by ear, which is the whole mechanism by which you catch a misroute.
 
 **Where new sessions are born.** The placement vocabulary is simply the directory names under
 `~/dev`: the router is shown the ones that exist, picks among them, and the choice is re-checked
@@ -335,6 +342,57 @@ candidate window. A run of them to the same transcript means value is stranded t
 have been produced into files instead — and that is a hardening trigger, not a compliment to the
 router.
 
+## A full session is not a place to put more work
+
+A session continued day after day fills up, and nothing in this path was compacting it: Claude
+Code's autocompact is off machine-wide, and Omnigent's cold-resume replays the whole history. A
+recurring workflow routed with *"run it again"* therefore grows monotonically until a turn dies
+on **Prompt is too long** — which is exactly how one of mine died on 2026-08-30, at 174,542 of
+200,000 tokens.
+
+So a `continue` is now measured before it is delivered. Omnigent already publishes each session's
+fill and its **own** window on the session list the router reads anyway, so this costs no extra
+request — and the window travels per session because it genuinely differs: two live sessions
+reported 1,000,000 and 200,000 on the same afternoon. The candidate list the router sees carries
+the number as a percentage, and *unknown* is rendered as itself, never as 0%, so an unmeasured
+session cannot read as the roomiest one on the list.
+
+What happens next depends on a judgment only the model can make: is this request an **invocation**
+— it starts the work over and would make sense spoken into an empty session — or a **follow-up**,
+which means nothing outside the conversation that already holds its subject?
+
+- Under 60% full: nothing happens. Most sessions live here.
+- 60–75%: an invocation is born fresh in the same workspace, carrying one line naming the run it
+  follows. A follow-up is delivered untouched.
+- 75% and above: an invocation still moves; a follow-up is delivered, but the session is asked to
+  compact first so the request arrives to a context that can hold it.
+
+The asymmetry is the point. An invocation carries its own subject and loses nothing by moving,
+while a follow-up answered in a fresh session is a *wrong* answer rather than a slow one — so
+when the classification is uncertain the request is compacted rather than moved. A pause is
+recoverable; an answer to a question nobody asked is not.
+
+The ack says which happened, and the decision log records the measurement together with **the
+branch that was rejected**, stored as an address rather than as prose. That is what makes *"ne,
+inkább a régiben"* work: the alternative is already executable, so a change of mind routes
+through the same correction machinery as any other, instead of starting a fresh negotiation.
+
+Compaction is asked for and not waited on. The control event returns on delivery in under half a
+second, and the request posted straight after waits in Claude Code's own composer queue until
+compaction ends — measured 2026-08-30: a message posted 0.47 s after the request sat through a
+two-minute compaction and then answered correctly against a context that had gone from 81% to
+25%. Whether the compaction *finished* is a different question, and the answer arrives too late
+to hold a router process open for, so a detached watch asks it instead: it looks at 90 seconds
+and again at three minutes — a near-full compaction was measured still running at one — and it
+judges by whether the token count actually came down, which is the one thing a status field
+cannot fake. Silent on success. On failure it says so in one sentence that offers the rejected
+branch, so answering it routes like any other correction. Either way the outcome is written to
+the decision log: a silent success and a silent bug must not look the same.
+
+The thresholds are deliberately well under the wall. The usable ceiling is about 90% of nominal —
+Claude Code reserves the top for the answer itself, and says so in the pane ("81% context …
+Context low (9% remaining)") — and the session that died did so at 87.3%.
+
 ## Known platform quirks
 
 The last two are llmp-specific and matter only if you route Claude Code auth through a proxy
@@ -349,6 +407,15 @@ worth reading either way, because it is what a healthy-looking pool of dead sess
   agent by harness at spawn time and never from a stored id.
 - **`pending_elicitations_count` did not reflect a visibly pending approval card** (observed
   2026-08-14). Reported upstream; nothing of ours depends on it.
+- **A sleeping session answers `/compact` with success and does not compact.** The compact
+  control event relaunches a stopped session's pane, but a pane comes back *empty* — history
+  replays on the first message, not at launch — so Claude Code answers "Not enough messages to
+  compact" while the API still returns 200. Measured 2026-08-30, both ways on one session: asleep
+  it declined, awake it compacted. This is not a corner case, because `bob gc` stops sessions
+  idle for three hours, so a saturated recurring-workflow session is more likely asleep than
+  awake when the next request for it arrives. The router therefore checks the target's liveness
+  before compacting and asks you which of the two remaining options you want, rather than
+  delivering a request onto a context that was never made room in.
 - **Inherited environment belongs to the launcher, not the machine.** Where Claude Code's
   subscription auth arrives through a local proxy, that proxy's environment is injected by
   whoever starts it. Plain `claude` is then authenticated in a terminal and *not logged in* under
@@ -374,6 +441,16 @@ become frequent or slow — the decision log measures this), and Codex sessions 
 address them; the conventions are Claude-side). The PTT capture left this list on 2026-08-16 —
 it is built, as Hammerspoon hold-to-talk + Scribe rather than the Whisper API
 ([`hammerspoon/README.md`](hammerspoon/README.md) says why).
+
+Two deferrals from the saturation guard (2026-08-30). A **fresh-session-safety analyzer** — a
+skill that reads one workflow skill and answers "if the guard diverted its next invocation to a
+fresh session, what would it need to know that lives only in the transcript?"; on-demand, never
+scheduled, because the owner judges most current workflows already externalize their state and
+the guard's own diversions test the rest for free. And **lineage resolution** — diversion
+creates session generations, and the decision log already records predecessor → successor in
+the handoff; the missing half is downranking superseded generations in the candidate list so a
+follow-up cannot land on stale state. Built only when a stale-generation misroute actually
+happens: per the rule above, the misroute becomes a routing-table row first.
 
 ## Development
 

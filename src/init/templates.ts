@@ -205,7 +205,7 @@ export const CONFIG_TEMPLATE = `# Hey Bob — configuration (contract C3).
 
 # --- What the bridge says for itself -----------------------------------------
 #
-# The four sentences below are spoken by the router itself, never by a session. The baked-in
+# The eight sentences below are spoken by the router itself, never by a session. The baked-in
 # defaults are plain English — override them to change the wording, or to speak to you in
 # whatever language you talk to the machine in.
 
@@ -234,6 +234,32 @@ export const CONFIG_TEMPLATE = `# Hey Bob — configuration (contract C3).
 # correction can still re-route, it just cannot destroy. Part of the fence, not a comfort.
 # Default: 10.
 # correction_window_min: 10
+
+# The four below are spoken when a session was too full to take the request as it stood. Keep
+# the word "session" untranslated in all of them: it is what makes "I started a new session"
+# and "I sent it to the session" tell apart by ear, which is how you catch a misroute.
+
+# Spoken when a request was moved to a fresh session because the one it named was too full.
+# Without it you hear a new session start and have no idea why.
+# Default: "That session was full, so I started a new session."
+# saturation_diverted_text: "That one was full — new session."
+
+# Spoken when the target was compacted first so the request could land there after all. The
+# pause that follows is a different thing from a stall if you were told it was coming.
+# Default: "It was full, so I compacted it first and sent it there."
+# saturation_compacted_text: "Compacted it first, then sent it."
+
+# Spoken by the detached watch when a compaction it was checking never finished. It offers the
+# branch the router rejected, so answering routes through the ordinary correction machinery.
+# "{session}" is replaced with the session id.
+# Default: "The compaction in session {session} did not finish. Shall I send it to a fresh session instead?"
+# saturation_compact_failed_text: "Session {session} did not compact. New session instead?"
+
+# Spoken when the full session a follow-up belongs to is asleep. A sleeping session's pane comes
+# back empty, so /compact finds nothing to compact and declines while the API still reports
+# success — the branch that would have made room cannot run, so you are asked instead.
+# Default: "That session is full and asleep, so I cannot compact it first. Shall I start a new session instead?"
+# saturation_asleep_text: "That one is full and asleep. New session instead?"
 `;
 
 /** The keys the template documents — the list the tests hold it to. */
@@ -255,4 +281,8 @@ export const CONFIG_TEMPLATE_KEYS = [
   "correction_blocked_text",
   "correction_asleep_text",
   "correction_window_min",
+  "saturation_diverted_text",
+  "saturation_compacted_text",
+  "saturation_compact_failed_text",
+  "saturation_asleep_text",
 ] as const;
