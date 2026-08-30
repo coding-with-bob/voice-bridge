@@ -199,4 +199,90 @@ describe("C5 decision log entry", () => {
       expect(() => DecisionLogEntrySchema.parse(rest)).toThrow();
     }
   });
+
+  test("saturation is absent on the ordinary dispatch", () => {
+    expect(DecisionLogEntrySchema.parse(entry).saturation).toBeUndefined();
+  });
+
+  test("records the measurement, the band, and the branch not taken", () => {
+    const saturated = {
+      ...entry,
+      target_session_id: "sess-new",
+      decision: { action: "new", cwd: "/Users/x/dev/tv", request: "r", ack: "a" },
+      saturation: {
+        session_id: "sess-1",
+        tokens: 174_542,
+        window: 200_000,
+        ratio: 0.8727,
+        source: "pool",
+        band: "hard",
+        outcome: "diverted-to-new",
+        rejected: {
+          action: "continue",
+          session_id: "sess-1",
+          spoken: "continue in the session that was already full",
+        },
+      },
+    };
+    const parsed = DecisionLogEntrySchema.parse(saturated);
+    expect(parsed.saturation?.band).toBe("hard");
+    expect(parsed.saturation?.rejected.action).toBe("continue");
+    // The rejected branch is stored addressably, so "no, keep the old one" has something
+    // to execute rather than a sentence to re-derive.
+    expect(parsed.saturation?.rejected).toMatchObject({ session_id: "sess-1" });
+  });
+
+  test("the rejected branch can be a placement instead of a session", () => {
+    const compacted = {
+      ...entry,
+      saturation: {
+        session_id: "sess-1",
+        tokens: 160_000,
+        window: 200_000,
+        ratio: 0.8,
+        source: "transcript",
+        band: "hard",
+        outcome: "compacted-then-continued",
+        rejected: { action: "new", cwd: "/Users/x/dev/tv", spoken: "start a fresh session" },
+      },
+    };
+    expect(DecisionLogEntrySchema.parse(compacted).saturation?.rejected.action).toBe("new");
+  });
+
+  test("a rejected continue must name a session and a rejected new must name a directory", () => {
+    const base = {
+      session_id: "sess-1",
+      tokens: 1,
+      window: 2,
+      ratio: 0.5,
+      source: "pool",
+      band: "soft",
+      outcome: "diverted-to-new",
+    };
+    for (const rejected of [
+      { action: "continue", spoken: "no session named" },
+      { action: "new", spoken: "no cwd named" },
+    ]) {
+      expect(() =>
+        DecisionLogEntrySchema.parse({ ...entry, saturation: { ...base, rejected } }),
+      ).toThrow();
+    }
+  });
+
+  test("an outcome outside the ladder's branches is not an outcome", () => {
+    const bogus = {
+      ...entry,
+      saturation: {
+        session_id: "sess-1",
+        tokens: 1,
+        window: 2,
+        ratio: 0.5,
+        source: "pool",
+        band: "soft",
+        outcome: "improvised",
+        rejected: { action: "continue", session_id: "sess-1", spoken: "x" },
+      },
+    };
+    expect(() => DecisionLogEntrySchema.parse(bogus)).toThrow();
+  });
 });

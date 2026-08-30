@@ -145,6 +145,61 @@ export function parseRouterDecision(raw: unknown): DecisionParseResult {
 }
 
 /**
+ * The branch the saturation ladder did *not* take, stored addressably.
+ *
+ * Not prose about a road not travelled: enough to execute. When the person overturns the
+ * choice — "ne, inkább a régiben" — the next invocation is shown this alongside the
+ * exchange it belongs to, and routes to it through the same `corrects` machinery every
+ * other correction uses. A description alone would leave that utterance re-deriving an
+ * address the router already knew and threw away.
+ */
+export const SaturationAlternativeSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("continue"),
+    /** The saturated session the request would have gone to untouched. */
+    session_id: z.string().min(1),
+    /** One line, in the person's own terms, for when it has to be offered out loud. */
+    spoken: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal("new"),
+    /** Where the fresh session would have been born. */
+    cwd: z.string().min(1),
+    spoken: z.string().min(1),
+  }),
+]);
+export type SaturationAlternative = z.infer<typeof SaturationAlternativeSchema>;
+
+/**
+ * What the fill measurement was, and what it changed.
+ *
+ * Present only when saturation actually influenced the decision, so its absence is the
+ * ordinary case rather than a missing field. `ratio` is stored next to its two operands
+ * because a threshold argued about later needs the numbers, not just the verdict — and
+ * because the window is per session, so a bare ratio cannot be re-derived.
+ */
+export const SaturationSchema = z.object({
+  /** The session that was measured — not necessarily the one that was dispatched to. */
+  session_id: z.string().min(1),
+  tokens: z.number().nonnegative(),
+  window: z.number().positive(),
+  ratio: z.number().nonnegative(),
+  /** Whether the number came from the pool's own counters or from the transcript. */
+  source: z.enum(["pool", "transcript"]),
+  /** Which threshold it crossed. `clear` never reaches the log — it changed nothing. */
+  band: z.enum(["soft", "hard"]),
+  /** What the router did about it, named as one of the ladder's branches and nothing else. */
+  outcome: z.enum([
+    "diverted-to-new",
+    "compacted-then-continued",
+    "clarified",
+    "unchanged",
+  ]),
+  rejected: SaturationAlternativeSchema,
+});
+export type Saturation = z.infer<typeof SaturationSchema>;
+
+/**
  * One line per invocation in `~/bob/logs/route-decisions.jsonl`.
  * The `executed: true` entries double as the dispatch half of C2's recency derivation.
  */
@@ -207,6 +262,11 @@ export const DecisionLogEntrySchema = z.object({
    * was there and it went somewhere else" is exactly what a later audit needs to see.
    */
   interruption: InterruptionDigestSchema.optional(),
+  /**
+   * The context-fill reading that influenced this decision, when one did. Absent on every
+   * ordinary dispatch: a session with room changes nothing and records nothing.
+   */
+  saturation: SaturationSchema.optional(),
   /** `continue` to a session inactive beyond the candidate window. */
   reachback: z.boolean(),
   /** Why that session: the model's own reason, or the ledger query that surfaced it. */
