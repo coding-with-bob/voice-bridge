@@ -183,6 +183,16 @@ async function routeUnderLock(
       });
       decision = plan.decision;
 
+      if (plan.compact !== null && !(await canCompact(plan.compact, deps))) {
+        // A sleeping session cannot be compacted: the runner relaunches its pane empty, so
+        // `/compact` finds nothing to compact and Claude Code refuses it — while the API
+        // still answers 200 (measured 2026-08-30). Delivering the request anyway would
+        // replay the full history and land it on exactly the context that has no room.
+        // Neither remaining option is ours to choose, so the person is asked.
+        decision = { action: "clarify", question: deps.config.saturation_asleep_text };
+        plan = { ...plan, compact: null, saturation: clarifiedInstead(plan), ackSuffix: null };
+      }
+
       if (plan.compact !== null) {
         // Asked for, not waited on. The control event returns on delivery, and the message
         // posted straight after waits in Claude Code's own composer queue until compaction
@@ -521,6 +531,25 @@ function withLedgerMatches(
  * The fill reader this run uses: whatever was injected, else the real one. The projects
  * directory is Claude Code's own, which is where a transcript fallback would find its file.
  */
+/**
+ * Whether a compaction asked of this session would actually do anything.
+ *
+ * Only liveness is asked, and only of the one session about to be compacted. A session
+ * whose runner is offline has no pane holding the context, and the relaunch that a control
+ * event triggers brings the pane up empty — history replays on the first *message*, not at
+ * launch. Unknown liveness is treated as alive: the guard acts on a fact, not on the
+ * absence of one, and a needless compaction costs a pause where a needless question costs
+ * the answer.
+ */
+async function canCompact(sessionId: string, deps: RouteDeps): Promise<boolean> {
+  try {
+    return (await deps.client.sessionState(sessionId)).runner_online !== false;
+  } catch {
+    // The dispatch that follows will surface a real outage; this check must not invent one.
+    return true;
+  }
+}
+
 function fillReader(deps: RouteDeps): (session: PoolSession) => Fill | null {
   if (deps.fillOf !== undefined) return deps.fillOf;
   const projectsDir = join(homedir(), ".claude", "projects");

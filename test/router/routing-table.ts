@@ -108,6 +108,8 @@ export interface RoutingCase {
   fill?: Record<string, Fill>;
   /** The pool refuses the compaction — the branch where the request must not be delivered. */
   compactFails?: boolean;
+  /** The target's runner is offline, so a compaction would be a no-op the API still blesses. */
+  asleep?: boolean;
 }
 
 const NOW = new Date("2026-08-15T12:00:00.000Z");
@@ -1057,6 +1059,33 @@ export const ROUTING_TABLE: RoutingCase[] = [
     },
   },
 
+  {
+    name: "saturation: a full session that is asleep cannot be compacted, so the person is asked",
+    // Measured 2026-08-30: a sleeping session's pane is relaunched empty, Claude Code
+    // answers /compact with "Not enough messages to compact", and the API still returns
+    // 200. Delivering anyway would replay the full history onto the context with no room.
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.85) },
+    asleep: true,
+    utterance: "why did it skip the last one?",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "why did it skip the last one?",
+        ack: "Bek\u00fcldve.",
+        request_kind: "follow-up",
+      },
+    ],
+    expect: {
+      action: "clarify",
+      compacted: null,
+      watched: false,
+      saturation: { band: "hard", outcome: "clarified" },
+    },
+    mockOnly: true,
+  },
+
 ];
 
 export interface RunOutcome {
@@ -1117,7 +1146,11 @@ export async function runCase(
             throw new OmnigentError("Compaction failed: runner returned 503", 503);
           }
         },
-        sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
+        sessionState: async () => ({
+          status: "idle" as const,
+          pending_inputs: [],
+          runner_online: testCase.asleep === true ? false : true,
+        }),
       },
       config: { ...DEFAULT_CONFIG, home_dir: home },
       paths: pathsFor(home),

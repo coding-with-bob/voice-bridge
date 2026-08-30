@@ -92,6 +92,14 @@ export const BobConfigSchema = z.strictObject({
    * correction machinery. `{session}` is replaced with the session id.
    */
   saturation_compact_failed_text: z.string().min(1),
+  /**
+   * Spoken when the full session a follow-up belongs to is asleep. Measured 2026-08-30: a
+   * sleeping session's pane is relaunched empty and Claude Code answers `/compact` with
+   * "Not enough messages to compact" — while the API still reports success. So the branch
+   * that would have made room cannot run, and the two remaining options are the person's
+   * to pick.
+   */
+  saturation_asleep_text: z.string().min(1),
 })
   /**
    * A default outside the offered list would be a config that contradicts itself: the
@@ -124,4 +132,6 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   saturation_compacted_text: "It was full, so I compacted it first and sent it there.",
   saturation_compact_failed_text:
     "The compaction in session {session} did not finish. Shall I send it to a fresh session instead?",
+  saturation_asleep_text:
+    "That session is full and asleep, so I cannot compact it first. Shall I start a new session instead?",
 };
