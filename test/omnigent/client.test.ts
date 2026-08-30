@@ -282,6 +282,36 @@ describe("postMessage and stopSession", () => {
   });
 });
 
+describe("compactSession", () => {
+  test("compaction is a control event, not a message that happens to start with a slash", async () => {
+    const { client, calls } = stubClient({ "*": { queued: false } });
+    await client.compactSession("conv_1");
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.url).toContain("/v1/sessions/conv_1/events");
+    expect(calls[0]!.body).toEqual({ type: "compact" });
+  });
+
+  test("it carries no data envelope — the control has no payload", async () => {
+    const { client, calls } = stubClient({ "*": { queued: false } });
+    await client.compactSession("conv_1");
+    expect(calls[0]!.body).not.toHaveProperty("data");
+  });
+
+  test("a refused compaction is an error, never a silent no-op", async () => {
+    // The server answers 503 when the pane is not attached, or when the runner is offline
+    // and the session cannot be woken. Compaction that did not happen must not read as
+    // compaction that did — the queued request would then land on the same full context.
+    const { client } = stubClient({ "*": { error: "runner_unavailable" } }, 503);
+    expect(client.compactSession("conv_1")).rejects.toThrow(OmnigentError);
+  });
+
+  test("session ids are escaped into the path", async () => {
+    const { client, calls } = stubClient({ "*": { queued: false } });
+    await client.compactSession("../../admin");
+    expect(calls[0]!.url).not.toContain("../../admin");
+  });
+});
+
 describe("errors", () => {
   test("a non-2xx response becomes a typed error carrying the status", async () => {
     const { client } = stubClient({ "*": { detail: "nope" } }, 404);

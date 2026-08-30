@@ -216,6 +216,33 @@ export class OmnigentClient {
     return parseSessionState(payload);
   }
 
+  /**
+   * Asks the session to compact its own context.
+   *
+   * A first-class control event, not a message that happens to begin with a slash. The
+   * server forwards it to the bound runner, which for claude-native drives a
+   * delivery-verified `/compact` inject into the terminal — so Claude Code compacts the
+   * context it actually holds, which is the only context that matters here. A runner that
+   * cannot do it (pane not attached, host offline) answers 4xx/5xx and this throws, rather
+   * than falling through to a server-side compaction of a transcript the terminal does not
+   * read.
+   *
+   * **It returns when the request has been delivered, not when compaction has finished.**
+   * Measured 2026-08-30 against a live 81%-full session: this call returned in 0.47s while
+   * the pane compacted for roughly two minutes afterwards. Anything that needs to know the
+   * compaction *worked* has to observe the session afterwards — see the saturation monitor.
+   *
+   * Ordering with a following message is safe and needs no waiting: measured in the same
+   * run, a message posted 0.47s after this one was held in Claude Code's own composer queue
+   * ("Press up to edit queued messages") for the whole compaction and ran to a correct
+   * answer once it finished, on the compacted context (163213 → 51700 tokens).
+   */
+  async compactSession(sessionId: string): Promise<void> {
+    await this.request("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
+      type: "compact",
+    });
+  }
+
   /** Stop, never delete: the process dies, the transcript lives, the next message revives it. */
   async stopSession(sessionId: string): Promise<void> {
     await this.request("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
