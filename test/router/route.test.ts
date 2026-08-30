@@ -39,6 +39,9 @@ const session = (overrides: Partial<PoolSession> & { id: string }): PoolSession 
   archived: false,
   host_id: "h1",
   pending_elicitations: 0,
+  external_session_id: null,
+  context_tokens: null,
+  context_window: null,
   ...overrides,
 });
 

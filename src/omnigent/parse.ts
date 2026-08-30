@@ -25,6 +25,19 @@ export interface PoolSession {
   archived: boolean;
   host_id: string | null;
   pending_elicitations: number;
+  /**
+   * The Claude session uuid behind this one — the name of its transcript on disk. Omnigent
+   * mints it at launch and publishes it on the session list, so the router never has to
+   * derive the mapping itself.
+   */
+  external_session_id: string | null;
+  /**
+   * How many tokens the session's last turn actually carried, as Omnigent measured it.
+   * `null` when it published no measurement; never 0 standing in for "unknown".
+   */
+  context_tokens: number | null;
+  /** This session's own context window. Two live sessions differed by 5x — never assume it. */
+  context_window: number | null;
 }
 
 export interface TextItem {
@@ -72,6 +85,7 @@ export function parsePoolSession(raw: unknown): PoolSession | null {
   const id = asString(record.id);
   if (id === null) return null;
 
+  const labels = isRecord(record.labels) ? record.labels : null;
   return {
     id,
     title: asString(record.title),
@@ -83,7 +97,22 @@ export function parsePoolSession(raw: unknown): PoolSession | null {
     archived: record.archived === true,
     host_id: asString(record.host_id),
     pending_elicitations: asNumber(record.pending_elicitations_count) ?? 0,
+    external_session_id: asString(record.external_session_id),
+    context_tokens: asLabelNumber(labels?.["omnigent.last_context_tokens"]),
+    context_window: asLabelNumber(labels?.["omnigent.last_context_window"]),
   };
+}
+
+/**
+ * Labels come off the wire as strings ("174542"), so they are parsed rather than cast. A
+ * value that is not a finite number is absent, not zero — the difference decides whether
+ * the saturation guard has a measurement to act on at all.
+ */
+function asLabelNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function parseSessionList(raw: unknown): PoolSession[] {

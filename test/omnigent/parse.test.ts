@@ -18,6 +18,12 @@ const rawSession = {
   host_id: "host_1",
   archived: false,
   pending_elicitations_count: 0,
+  external_session_id: "c9983821-0ff0-43fe-8a55-4a668deaa651",
+  labels: {
+    "omnigent.last_context_tokens": "174542",
+    "omnigent.last_context_window": "200000",
+    "omnigent.ui": "terminal",
+  },
 };
 
 describe("parsePoolSession", () => {
@@ -33,7 +39,48 @@ describe("parsePoolSession", () => {
       archived: false,
       host_id: "host_1",
       pending_elicitations: 0,
+      external_session_id: "c9983821-0ff0-43fe-8a55-4a668deaa651",
+      context_tokens: 174_542,
+      context_window: 200_000,
     });
+  });
+
+  test("the context labels arrive as strings and are read as numbers", () => {
+    // Measured shape, 2026-08-30: Omnigent publishes both counters as label *strings*.
+    const parsed = parsePoolSession(rawSession);
+    expect(parsed?.context_tokens).toBe(174_542);
+    expect(parsed?.context_window).toBe(200_000);
+  });
+
+  test("a million-token window is carried through as itself", () => {
+    const parsed = parsePoolSession({
+      ...rawSession,
+      labels: {
+        "omnigent.last_context_tokens": "95438",
+        "omnigent.last_context_window": "1000000",
+      },
+    });
+    expect(parsed?.context_window).toBe(1_000_000);
+  });
+
+  test("a session with no labels has no counters — null, never zero", () => {
+    const parsed = parsePoolSession({ ...rawSession, labels: undefined });
+    expect(parsed?.context_tokens).toBeNull();
+    expect(parsed?.context_window).toBeNull();
+  });
+
+  test("an unreadable counter is absent rather than wrong", () => {
+    const parsed = parsePoolSession({
+      ...rawSession,
+      labels: { "omnigent.last_context_tokens": "", "omnigent.last_context_window": "n/a" },
+    });
+    expect(parsed?.context_tokens).toBeNull();
+    expect(parsed?.context_window).toBeNull();
+  });
+
+  test("a session Omnigent never linked to a transcript has no external id", () => {
+    expect(parsePoolSession({ ...rawSession, external_session_id: null })?.external_session_id)
+      .toBeNull();
   });
 
   test("an unknown status degrades to 'unknown' rather than throwing — the alpha moves fast", () => {
