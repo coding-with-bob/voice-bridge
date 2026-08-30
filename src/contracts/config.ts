@@ -120,7 +120,7 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   correction_blocked_text: "I couldn't undo that any more — I just told the session.",
   correction_undone_text: "I've undone the previous one.",
   correction_asleep_text: "That session was already asleep, so I didn't wake it for this.",
-  saturation_diverted_text: "That session was full, so I started a new one.",
+  saturation_diverted_text: "That session was full, so I started a new session.",
   saturation_compacted_text: "It was full, so I compacted it first and sent it there.",
   saturation_compact_failed_text:
     "The compaction in session {session} did not finish. Shall I send it to a fresh session instead?",

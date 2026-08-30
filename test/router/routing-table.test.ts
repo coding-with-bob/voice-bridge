@@ -130,6 +130,17 @@ function assertRow(testCase: RoutingCase, outcome: RunOutcome, live: boolean): v
     }
   }
 
+  // Live only, and deliberately: a mocked row scripts this field, so asserting it there
+  // would assert the fixture rather than the prompt.
+  if (live && testCase.expect.request_kind !== undefined) {
+    const decision = result.decision;
+    const classified = decision.action === "continue" ? (decision.request_kind ?? "follow-up") : null;
+    // A diverted invocation has already become a "new", which is the classification made
+    // visible: the ladder only moves a request the model called an invocation.
+    const effective = classified ?? (result.saturation?.outcome === "diverted-to-new" ? "invocation" : null);
+    expect(effective).toBe(testCase.expect.request_kind);
+  }
+
   if (!live && testCase.mockExpect !== undefined) {
     if (testCase.mockExpect.peeked !== undefined) {
       expect(result.peeked).toBe(testCase.mockExpect.peeked);

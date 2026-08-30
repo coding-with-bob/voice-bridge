@@ -63,6 +63,11 @@ export interface RoutingExpectation {
   /** Whether the detached compaction watch was asked to start. */
   watched?: boolean;
   /**
+   * The classification the model must reach. Asserted live only: mocked rows script the
+   * answer, so checking it there would be checking our own fixture.
+   */
+  request_kind?: "invocation" | "follow-up";
+  /**
    * Written as `HOME_DIR` or a join onto `PROJECTS_ROOT` and expanded before the comparison,
    * so rows stay readable however the throwaway roots of a given run are named.
    */
@@ -999,6 +1004,57 @@ export const ROUTING_TABLE: RoutingCase[] = [
       compacted: "sess-fetch",
     },
     mockOnly: true,
+  },
+
+
+  // The two live rows. Everything above is mocked, because the ladder's arithmetic is not
+  // something to spend real calls on; these two are here because the classification is the
+  // one part of this feature that is the model's judgment rather than a threshold. Same
+  // saturated pool, same session, one utterance of each kind.
+
+  {
+    name: "saturation live: asking for the workflow again is an invocation",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.8) },
+    spoken: [spoke("sess-fetch", "Fetched 12 episodes.", minutesAgo(3))],
+    utterance: "run the fetch episodes workflow again",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "run the fetch episodes workflow again",
+        ack: "Bek\u00fcldve.",
+        request_kind: "invocation",
+      },
+    ],
+    expect: {
+      action: "new",
+      cwd: join(PROJECTS_ROOT, "pipeline"),
+      request_kind: "invocation",
+      compacted: null,
+    },
+  },
+  {
+    name: "saturation live: asking about what that run did is a follow-up",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.8) },
+    spoken: [spoke("sess-fetch", "Fetched 12 episodes.", minutesAgo(3))],
+    utterance: "why did it skip the last one?",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "why did it skip the last one?",
+        ack: "Bek\u00fcldve.",
+        request_kind: "follow-up",
+      },
+    ],
+    expect: {
+      action: "continue",
+      session_id: "sess-fetch",
+      request_kind: "follow-up",
+      compacted: "sess-fetch",
+    },
   },
 
 ];
