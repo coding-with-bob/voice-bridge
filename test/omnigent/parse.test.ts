@@ -18,7 +18,7 @@ const rawSession = {
   host_id: "host_1",
   archived: false,
   pending_elicitations_count: 0,
-  external_session_id: "c9983821-0ff0-43fe-8a55-4a668deaa651",
+  external_session_id: "11111111-2222-4333-8444-555555555555",
   labels: {
     "omnigent.last_context_tokens": "174542",
     "omnigent.last_context_window": "200000",
@@ -39,7 +39,7 @@ describe("parsePoolSession", () => {
       archived: false,
       host_id: "host_1",
       pending_elicitations: 0,
-      external_session_id: "c9983821-0ff0-43fe-8a55-4a668deaa651",
+      external_session_id: "11111111-2222-4333-8444-555555555555",
       context_tokens: 174_542,
       context_window: 200_000,
     });
