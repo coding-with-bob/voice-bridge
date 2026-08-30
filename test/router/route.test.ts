@@ -66,6 +66,7 @@ function harness(overrides: Partial<RouteDeps> = {}) {
       sessionItems: async () => [],
       interrupt: async () => {},
       deleteSession: async () => {},
+      compactSession: async () => {},
       sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
     },
     config: { ...DEFAULT_CONFIG, home_dir: home },
@@ -252,6 +253,7 @@ describe("route — the deterministic fallback", () => {
         sessionItems: async () => [],
         interrupt: async () => {},
         deleteSession: async () => {},
+        compactSession: async () => {},
         sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
       },
     });
@@ -285,6 +287,7 @@ describe("route — hard failures stay hard", () => {
         sessionItems: async () => [],
         interrupt: async () => {},
         deleteSession: async () => {},
+        compactSession: async () => {},
         sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
       },
     });

@@ -24,6 +24,8 @@ import { sayEngine } from "../say/engines/say.ts";
 import { elevenLabsEngine, resolveApiKey } from "../say/engines/elevenlabs.ts";
 import { transcribeFile } from "../stt/scribe.ts";
 import { separatePositional } from "./argv.ts";
+import { runCompactWatch } from "../router/compact-watch.ts";
+import { COMPACT_WATCH_COMMAND } from "../router/compact-watch-spawn.ts";
 
 const program = new Command();
 
@@ -161,6 +163,40 @@ async function runRoute(utterance: string, dryRun: boolean): Promise<RouteResult
     ...(dryRun ? { dryRun: true } : {}),
   });
 }
+
+/**
+ * Machinery, not a verb anyone types — hence hidden. `bob route` spawns this detached after
+ * asking a session to compact, because the router exits in a second or two and the answer
+ * takes about two minutes. It asks no model and holds no tools: it reads the session's own
+ * counters back and checks whether the number came down.
+ */
+program
+  .command(COMPACT_WATCH_COMMAND, { hidden: true })
+  .argument("<input>", "the watch input, as one JSON object")
+  .description("watch a compaction this router asked for, and say so if it did not happen")
+  .action(async (input: string) => {
+    try {
+      const { config } = loadConfig();
+      const outcome = await runCompactWatch(input, async (text: string) => {
+        // Sessionless, like the router's own ack: this belongs to no conversation.
+        await speak({
+          text,
+          sessionId: null,
+          homeDir: config.home_dir,
+          ownerName: config.owner_name,
+          defaultVoice: config.default_voice,
+          speed: config.elevenlabs_speed,
+          engines: { say: sayEngine, elevenlabs: elevenLabsEngine },
+        });
+      });
+      if (outcome !== "compacted") process.exit(1);
+    } catch (error) {
+      console.error(
+        `bob ${COMPACT_WATCH_COMMAND}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      process.exit(1);
+    }
+  });
 
 program
   .command("hush")

@@ -24,7 +24,9 @@ import { DEFAULT_CONFIG } from "../../src/contracts/config.ts";
 import type { PoolSession } from "../../src/omnigent/parse.ts";
 import type { SpokenLogEntry } from "../../src/contracts/spoken-log.ts";
 import type { DecisionLogEntry } from "../../src/contracts/decision.ts";
-import type { CreateSessionOptions } from "../../src/omnigent/client.ts";
+import { OmnigentError, type CreateSessionOptions } from "../../src/omnigent/client.ts";
+import type { CompactWatchInput } from "../../src/router/compact-watch.ts";
+import type { Fill } from "../../src/router/saturation.ts";
 
 /**
  * The placement vocabulary the rows route against.
@@ -50,6 +52,16 @@ export function cleanupProjectDirs(): void {
 export interface RoutingExpectation {
   action: "continue" | "new" | "clarify" | "undo";
   session_id?: string;
+  /** The session a compaction was asked for before the dispatch, or null for none. */
+  compacted?: string | null;
+  /** Asserted when set: the band, the branch taken, and the one rejected. */
+  saturation?: {
+    band?: "soft" | "hard";
+    outcome?: "diverted-to-new" | "compacted-then-continued" | "clarified" | "unchanged";
+    rejected?: { action: "continue" | "new"; session_id?: string; cwd?: string };
+  };
+  /** Whether the detached compaction watch was asked to start. */
+  watched?: boolean;
   /**
    * Written as `HOME_DIR` or a join onto `PROJECTS_ROOT` and expanded before the comparison,
    * so rows stay readable however the throwaway roots of a given run are named.
@@ -84,6 +96,13 @@ export interface RoutingCase {
   mockExpect?: { peeked?: boolean; fallback?: boolean };
   /** Rows exercising machinery a real model cannot be asked to produce on demand. */
   mockOnly?: boolean;
+  /**
+   * How full each session is, by id. Declared rather than staged on disk: the fill reader
+   * has its own suite, and a row here is about what the ladder does with a reading.
+   */
+  fill?: Record<string, Fill>;
+  /** The pool refuses the compaction — the branch where the request must not be delivered. */
+  compactFails?: boolean;
 }
 
 const NOW = new Date("2026-08-15T12:00:00.000Z");
@@ -132,6 +151,69 @@ const invoiceSession = session({
   workspace: join(PROJECTS_ROOT, "pipeline"),
   updated_at: daysAgo(3),
 });
+
+/** A recurring-workflow session — the shape the saturation guard exists for. */
+const fetchSession = session({
+  id: "sess-fetch",
+  title: "Run fetch episodes workflow",
+  workspace: join(PROJECTS_ROOT, "pipeline"),
+  updated_at: minutesAgo(3),
+});
+
+/** Saturated, but living outside the placement vocabulary, so it cannot be diverted. */
+const strandedSession = session({
+  id: "sess-stranded",
+  title: "Nightly export",
+  workspace: "/var/tmp/not-a-project",
+  updated_at: minutesAgo(5),
+});
+
+/** A fill a row declares outright; an ordinary window so the ratio reads plainly. */
+const fillOf = (ratio: number): Fill => ({
+  tokens: Math.round(ratio * 200_000),
+  window: 200_000,
+  ratio,
+  source: "pool",
+});
+
+/**
+ * The dispatch the reaction row corrects: an invocation the ladder moved off a full session.
+ * Its saturation block still carries the rejected branch, which is the whole point — "ne,
+ * inkabb a regiben" resolves to an address rather than to a fresh negotiation.
+ */
+const divertedDispatch: DecisionLogEntry = {
+  ts: new Date(minutesAgo(2) * 1000).toISOString(),
+  utterance: "run the fetch episodes workflow again",
+  context_digest: "1 candidate",
+  decision: {
+    action: "new",
+    cwd: join(PROJECTS_ROOT, "pipeline"),
+    request: "run the fetch episodes workflow again",
+    ack: "\u00daj session: pipeline.",
+  },
+  latency_ms: 900,
+  model: "claude-opus-5",
+  target_session_id: "conv_created",
+  executed: true,
+  saturation: {
+    session_id: "sess-fetch",
+    tokens: 160_000,
+    window: 200_000,
+    ratio: 0.8,
+    source: "pool",
+    band: "hard",
+    outcome: "diverted-to-new",
+    rejected: {
+      action: "continue",
+      session_id: "sess-fetch",
+      spoken: "continue in the session that was already full",
+    },
+  },
+  reachback: false,
+  peeked: false,
+  fallback: false,
+};
+
 
 export const ROUTING_TABLE: RoutingCase[] = [
   {
@@ -676,12 +758,259 @@ export const ROUTING_TABLE: RoutingCase[] = [
     mockExpect: { fallback: true },
     mockOnly: true,
   },
+
+  // ── Context saturation ───────────────────────────────────────────────────────
+  //
+  // The session that motivated this died at 174542/200000 on 2026-08-30, running a recurring
+  // workflow that had been continued into one context for days. Each row declares its fill
+  // directly: the reader has its own suite, these are about what the ladder does with it.
+
+  {
+    name: "saturation: a session with room routes exactly as it did before",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.59) },
+    utterance: "run the fetch episodes workflow again",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "run the fetch episodes workflow again",
+        ack: "Bek\u00fcldve.",
+        request_kind: "invocation",
+      },
+    ],
+    expect: { action: "continue", session_id: "sess-fetch", compacted: null, watched: false },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: at the soft threshold an invocation is born in a fresh session",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.6) },
+    utterance: "run the fetch episodes workflow again",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "run the fetch episodes workflow again",
+        ack: "Bek\u00fcldve.",
+        request_kind: "invocation",
+      },
+    ],
+    expect: {
+      action: "new",
+      cwd: join(PROJECTS_ROOT, "pipeline"),
+      compacted: null,
+      watched: false,
+      saturation: {
+        band: "soft",
+        outcome: "diverted-to-new",
+        rejected: { action: "continue", session_id: "sess-fetch" },
+      },
+    },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: one point below the soft threshold it is not diverted",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.59) },
+    utterance: "run the fetch episodes workflow again",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "run the fetch episodes workflow again",
+        ack: "Bek\u00fcldve.",
+        request_kind: "invocation",
+      },
+    ],
+    expect: { action: "continue", session_id: "sess-fetch" },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: a follow-up on a softly full session is delivered untouched",
+    // The key negative. The ladder exists to move requests off full sessions; here moving
+    // one would answer the wrong question in the wrong conversation.
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.7) },
+    spoken: [spoke("sess-fetch", "Fetched 12 episodes.", minutesAgo(3))],
+    utterance: "why did it skip the last one?",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "why did it skip the last one?",
+        ack: "Bek\u00fcldve.",
+        request_kind: "follow-up",
+      },
+    ],
+    expect: {
+      action: "continue",
+      session_id: "sess-fetch",
+      compacted: null,
+      watched: false,
+      saturation: { band: "soft", outcome: "unchanged" },
+    },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: at the hard threshold a follow-up is compacted, then delivered",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.75) },
+    spoken: [spoke("sess-fetch", "Fetched 12 episodes.", minutesAgo(3))],
+    utterance: "why did it skip the last one?",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "why did it skip the last one?",
+        ack: "Bek\u00fcldve.",
+        request_kind: "follow-up",
+      },
+    ],
+    expect: {
+      action: "continue",
+      session_id: "sess-fetch",
+      compacted: "sess-fetch",
+      watched: true,
+      saturation: {
+        band: "hard",
+        outcome: "compacted-then-continued",
+        rejected: { action: "new", cwd: join(PROJECTS_ROOT, "pipeline") },
+      },
+    },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: one point below the hard threshold nothing is compacted",
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.74) },
+    spoken: [spoke("sess-fetch", "Fetched 12 episodes.", minutesAgo(3))],
+    utterance: "why did it skip the last one?",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "why did it skip the last one?",
+        ack: "Bek\u00fcldve.",
+        request_kind: "follow-up",
+      },
+    ],
+    expect: { action: "continue", session_id: "sess-fetch", compacted: null },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: an unclassified request on a full session is compacted, not moved",
+    // Absent means follow-up: being wrong that way costs a pause, the other way costs an
+    // answer to a question nobody asked.
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.85) },
+    utterance: "and the subtitles too",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "and the subtitles too",
+        ack: "Bek\u00fcldve.",
+      },
+    ],
+    expect: { action: "continue", session_id: "sess-fetch", compacted: "sess-fetch" },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: a refused compaction never delivers the request to the full session",
+    // It would otherwise land on exactly the context the compaction was meant to make room
+    // in \u2014 which is how the session this guard was built for died.
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.85) },
+    compactFails: true,
+    utterance: "why did it skip the last one?",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "why did it skip the last one?",
+        ack: "Bek\u00fcldve.",
+        request_kind: "follow-up",
+      },
+    ],
+    expect: {
+      action: "clarify",
+      compacted: "sess-fetch",
+      watched: false,
+      saturation: {
+        band: "hard",
+        outcome: "clarified",
+        rejected: { action: "new", cwd: join(PROJECTS_ROOT, "pipeline") },
+      },
+    },
+    mockExpect: { fallback: true },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: a session outside the offered placements is compacted, not diverted",
+    // Placement is bounded to a project directory or home. An invocation on a saturated
+    // session living elsewhere cannot be moved, so it takes the branch that still lands.
+    sessions: [strandedSession],
+    fill: { "sess-stranded": fillOf(0.8) },
+    utterance: "run the export again",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-stranded",
+        request: "run the export again",
+        ack: "Bek\u00fcldve.",
+        request_kind: "invocation",
+      },
+    ],
+    expect: {
+      action: "continue",
+      session_id: "sess-stranded",
+      compacted: "sess-stranded",
+      saturation: {
+        outcome: "compacted-then-continued",
+        rejected: { action: "new", cwd: "HOME_DIR" },
+      },
+    },
+    mockOnly: true,
+  },
+  {
+    name: "saturation: the rejected branch is what a change of mind executes",
+    // The reaction row. A prior dispatch was diverted to a new session; the person wants the
+    // old one after all, and the stored alternative is an address \u2014 so this routes through
+    // the ordinary correction machinery rather than a fresh negotiation.
+    sessions: [fetchSession],
+    fill: { "sess-fetch": fillOf(0.8) },
+    decisions: [divertedDispatch],
+    utterance: "ne, ink\u00e1bb a r\u00e9giben",
+    scripted: [
+      {
+        action: "continue",
+        session_id: "sess-fetch",
+        request: "run the fetch episodes workflow again",
+        ack: "Rendben.",
+        request_kind: "follow-up",
+        corrects: "x1",
+      },
+    ],
+    expect: {
+      action: "continue",
+      session_id: "sess-fetch",
+      corrects: divertedDispatch.ts,
+      compacted: "sess-fetch",
+    },
+    mockOnly: true,
+  },
+
 ];
 
 export interface RunOutcome {
   result: RouteResult;
   created: CreateSessionOptions[];
   messages: Array<{ id: string; text: string }>;
+  /** Session ids a compaction was asked for, in the order asked. */
+  compacted: string[];
+  /** Compaction watches the run asked to start — recorded, never spawned. */
+  watches: CompactWatchInput[];
   /** The throwaway state home this row ran in; `HOME_DIR` expectations resolve to it. */
   homeDir: string;
 }
@@ -698,6 +1027,8 @@ export async function runCase(
 
     const created: CreateSessionOptions[] = [];
     const messages: Array<{ id: string; text: string }> = [];
+    const compacted: string[] = [];
+    const watches: CompactWatchInput[] = [];
     let round = 0;
 
     const deps: RouteDeps = {
@@ -724,6 +1055,12 @@ export async function runCase(
             })),
         interrupt: async () => {},
         deleteSession: async () => {},
+        compactSession: async (id: string) => {
+          compacted.push(id);
+          if (testCase.compactFails === true) {
+            throw new OmnigentError("Compaction failed: runner returned 503", 503);
+          }
+        },
         sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
       },
       config: { ...DEFAULT_CONFIG, home_dir: home },
@@ -743,9 +1080,25 @@ export async function runCase(
       speak: async () => {},
       now: () => NOW,
       lockOptions: { pollMs: 5 },
+      // A row declares a candidate's fill outright; staging a transcript to imply one would
+      // be testing the reader, which has its own suite.
+      fillOf: (session) => testCase.fill?.[session.id] ?? null,
+      // Recorded, never spawned: a table run that forked a two-minute process per row would
+      // be a different kind of suite entirely.
+      startCompactWatch: (input) => {
+        watches.push(input);
+        return true;
+      },
     };
 
-    return { result: await route(testCase.utterance, deps), created, messages, homeDir: home };
+    return {
+      result: await route(testCase.utterance, deps),
+      created,
+      messages,
+      compacted,
+      watches,
+      homeDir: home,
+    };
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

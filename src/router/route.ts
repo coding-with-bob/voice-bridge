@@ -10,6 +10,7 @@
  * fallback, which is a spoken question, logged with its reason. The only failures that stay
  * hard are setup failures (no pool, no convention), because those need a human, not a retry.
  */
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { BobPaths } from "../config/load.ts";
 import type { BobConfig } from "../contracts/config.ts";
@@ -26,6 +27,9 @@ import {
 } from "./context.ts";
 import { appendDecisionEntry, dispatchEvents, readDecisionEntries } from "./decision-log.ts";
 import { checkExecutable, executeDecision, normalizeDecision } from "./execute.ts";
+import { planForSaturation, type SaturationPlan } from "./ladder.ts";
+import { readFill, type Fill } from "./saturation.ts";
+import { spawnCompactWatch } from "./compact-watch-spawn.ts";
 import { grepSpokenLedger, readSpokenEntries } from "./ledger.ts";
 import { fetchPeekExtracts, PEEK_CANDIDATE_LIMIT } from "./peek.ts";
 import {
@@ -64,6 +68,7 @@ export interface RouteDeps {
     | "interrupt"
     | "deleteSession"
     | "sessionState"
+    | "compactSession"
   >;
   config: BobConfig;
   paths: BobPaths;
@@ -83,6 +88,17 @@ export interface RouteDeps {
   /** Decide and log, but touch neither the pool nor the speakers. */
   dryRun?: boolean;
   lockOptions?: LockOptions;
+  /**
+   * How full a session is. Injected so a regression row can declare a candidate's fill
+   * outright rather than staging a transcript on disk to imply one; the CLI passes the real
+   * reader. Absent means nothing is measured, which routes exactly as it always did.
+   */
+  fillOf?: (session: PoolSession) => Fill | null;
+  /**
+   * Starts the detached watch that checks a compaction actually finished. Injected for the
+   * same reason: a row asserts that a watch was asked for without spawning a process.
+   */
+  startCompactWatch?: typeof spawnCompactWatch;
 }
 
 export interface RouteResult {
@@ -100,6 +116,10 @@ export interface RouteResult {
   spoken: string;
   /** Present when this decision undid an earlier dispatch; mirrors the log entry. */
   correction?: { of_session_id: string | null; of_ts?: string; outcome: RepairOutcome };
+  /** The fill reading that influenced this decision, when one did; mirrors the log entry. */
+  saturation?: DecisionLogEntry["saturation"];
+  /** The session a compaction was asked for before the dispatch, when one was. */
+  compacted?: string | null;
   latency_ms: number;
   context_digest: string;
 }
@@ -132,6 +152,7 @@ async function routeUnderLock(
   let targetSessionId: string | null = null;
   let pendingId: string | null = null;
   let repair: RepairResult | null = null;
+  let plan: SaturationPlan | null = null;
 
   if (!fallback && deps.dryRun !== true) {
     try {
@@ -148,6 +169,29 @@ async function routeUnderLock(
           disregardText: disregardTextFor,
         });
       }
+      // How full the target already is decides whether it can take this at all. Measured
+      // before the dispatch and never after: a reading taken afterwards would describe a
+      // context this very request had already grown.
+      plan = planForSaturation({
+        decision,
+        context,
+        placement: { projectsRoot: deps.projectsRoot, homeDir: deps.config.home_dir },
+        texts: {
+          diverted: deps.config.saturation_diverted_text,
+          compacted: deps.config.saturation_compacted_text,
+        },
+      });
+      decision = plan.decision;
+
+      if (plan.compact !== null) {
+        // Asked for, not waited on. The control event returns on delivery, and the message
+        // posted straight after waits in Claude Code's own composer queue until compaction
+        // ends (measured 2026-08-30). Whether it *finished* is the detached watch's
+        // question — this one only has to fail loudly if the request was refused outright,
+        // because a compaction that never started leaves the request facing a full context.
+        await deps.client.compactSession(plan.compact);
+      }
+
       const outcome = await executeDecision(decision, {
         client: deps.client,
         conventionText: deps.conventionText,
@@ -161,14 +205,20 @@ async function routeUnderLock(
       targetSessionId = outcome.targetSessionId;
       pendingId = outcome.pendingId;
     } catch (error) {
-      // The decision was sound; delivering it was not. Same fallback, honest reason.
+      // The decision was sound; delivering it was not. Same fallback, honest reason. A
+      // refused compaction lands here too, and must: the request would otherwise be
+      // delivered to the full context the compaction was meant to make room in.
       decision = fallbackDecision(deps.config);
       fallback = true;
       fallbackReason = `dispatch failed: ${describe(error)}`;
+      plan = plan === null ? null : { ...plan, saturation: clarifiedInstead(plan), ackSuffix: null };
     }
   }
 
-  const spoken = spokenWithRepair(spokenTextOf(decision), repair, deps.config);
+  const spoken = withSaturationNote(
+    spokenWithRepair(spokenTextOf(decision), repair, deps.config),
+    plan,
+  );
   const reach = describeReachback(decision, targetSessionId, attempt);
 
   const entry: DecisionLogEntry = {
@@ -202,6 +252,7 @@ async function routeUnderLock(
             interrupted_text: context.interruption.interrupted_text,
           },
         }),
+    ...(plan?.saturation == null ? {} : { saturation: plan.saturation }),
     reachback: reach.reachback,
     ...(reach.reason === undefined ? {} : { reachback_reason: reach.reason }),
     peeked: attempt.peeked,
@@ -209,6 +260,19 @@ async function routeUnderLock(
     ...(fallbackReason === undefined ? {} : { fallback_reason: fallbackReason }),
   };
   appendDecisionEntry(deps.paths.decisionLog, entry);
+
+  // Only after the entry is on disk: the watch writes its own line against this one's ts,
+  // and a watch that outran its own dispatch would record against nothing.
+  if (executed && plan?.compact != null && plan.saturation != null && deps.dryRun !== true) {
+    (deps.startCompactWatch ?? spawnCompactWatch)({
+      sessionId: plan.compact,
+      before: plan.saturation,
+      omnigentUrl: deps.config.omnigent_url,
+      decisionLogPath: deps.paths.decisionLog,
+      failedText: deps.config.saturation_compact_failed_text,
+      ofTs: entry.ts,
+    });
+  }
 
   // The ack plays after the entry is on disk: a long playback queue may hold the lock for
   // minutes, and the next routing reads its context from the log, not from this process.
@@ -247,9 +311,32 @@ async function routeUnderLock(
             outcome: repair.outcome,
           },
         }),
+    ...(plan?.saturation == null ? {} : { saturation: plan.saturation }),
+    ...(plan?.compact == null ? {} : { compacted: plan.compact }),
     latency_ms: attempt.latencyMs,
     context_digest: context.digest,
   };
+}
+
+/**
+ * The ack says when saturation moved something.
+ *
+ * A person who asked for one session and hears a new one start deserves to know why, and a
+ * pause before an answer is a different thing from a stall if you were told it was coming.
+ * Appended rather than substituted, exactly like the repair sentences: the model's own ack
+ * still says where the request went, and this says what happened to make room for it.
+ */
+function withSaturationNote(ack: string, plan: SaturationPlan | null): string {
+  return plan?.ackSuffix == null ? ack : `${ack} ${plan.ackSuffix}`;
+}
+
+/**
+ * What the log should say when the dispatch failed after the ladder had already decided.
+ * The branch it chose did not happen, so the record says `clarified` — the person got a
+ * question — while keeping the measurement and the alternative that is still on offer.
+ */
+function clarifiedInstead(plan: SaturationPlan): SaturationPlan["saturation"] {
+  return plan.saturation === null ? null : { ...plan.saturation, outcome: "clarified" };
 }
 
 async function gatherContext(
@@ -292,6 +379,8 @@ async function gatherContext(
       candidateWindowDays: deps.config.candidate_window_days,
       // The barge-in, if any: freshness is context's to judge, not ours.
       interruption: readLatestInterruption(deps.config.home_dir),
+      // How full each candidate is, so the model sees it and the ladder can act on it.
+      fillOf: fillReader(deps),
       now,
     }),
   };
@@ -409,6 +498,8 @@ function withLedgerMatches(
     hits: grepSpokenLedger(deps.config.home_dir, query),
     sessions,
     alreadyOffered: addressableIds(context),
+    // A reach-back target is as continuable as any other, so it is measured the same way.
+    fillOf: fillReader(deps),
     now,
   });
   // A miss must change the prompt, or the re-ask is byte-identical to the round that asked
@@ -426,6 +517,16 @@ function withLedgerMatches(
  * test: buildContext drops out-of-window sessions from the candidates, and the
  * executability gate refuses any target that is neither a candidate nor a ledger match.
  */
+/**
+ * The fill reader this run uses: whatever was injected, else the real one. The projects
+ * directory is Claude Code's own, which is where a transcript fallback would find its file.
+ */
+function fillReader(deps: RouteDeps): (session: PoolSession) => Fill | null {
+  if (deps.fillOf !== undefined) return deps.fillOf;
+  const projectsDir = join(homedir(), ".claude", "projects");
+  return (session) => readFill(session, { projectsDir });
+}
+
 function describeReachback(
   decision: RouterDecision,
   targetSessionId: string | null,

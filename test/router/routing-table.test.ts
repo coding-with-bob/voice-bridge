@@ -100,6 +100,36 @@ function assertRow(testCase: RoutingCase, outcome: RunOutcome, live: boolean): v
     expect(announcesNew).toBe(testCase.expect.action === "new");
   }
 
+  if (testCase.expect.compacted !== undefined) {
+    // Asserted as the whole list, not as "contains": compacting a session the row did not
+    // name is exactly the failure this guard could introduce.
+    expect(outcome.compacted).toEqual(
+      testCase.expect.compacted === null ? [] : [testCase.expect.compacted],
+    );
+  }
+
+  if (testCase.expect.watched !== undefined) {
+    expect(outcome.watches.length > 0).toBe(testCase.expect.watched);
+    if (testCase.expect.watched) {
+      // The watch must measure against the reading the ladder acted on, or "did it come
+      // down" is asked against a number nobody chose.
+      expect(outcome.watches[0]?.sessionId).toBe(testCase.expect.compacted ?? undefined);
+      expect(outcome.watches[0]?.before.tokens).toBe(result.saturation?.tokens);
+    }
+  }
+
+  if (testCase.expect.saturation !== undefined) {
+    const expected = testCase.expect.saturation;
+    expect(result.saturation).not.toBeUndefined();
+    if (expected.band !== undefined) expect(result.saturation?.band).toBe(expected.band);
+    if (expected.outcome !== undefined) expect(result.saturation?.outcome).toBe(expected.outcome);
+    if (expected.rejected !== undefined) {
+      const rejected = { ...expected.rejected };
+      if (rejected.cwd !== undefined) rejected.cwd = resolveExpectedCwd(rejected.cwd, outcome.homeDir);
+      expect(result.saturation?.rejected).toMatchObject(rejected);
+    }
+  }
+
   if (!live && testCase.mockExpect !== undefined) {
     if (testCase.mockExpect.peeked !== undefined) {
       expect(result.peeked).toBe(testCase.mockExpect.peeked);

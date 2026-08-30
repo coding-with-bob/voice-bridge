@@ -78,6 +78,20 @@ export const BobConfigSchema = z.strictObject({
   correction_undone_text: z.string().min(1),
   /** Spoken when the corrected session was asleep: nothing ran, nothing was woken. */
   correction_asleep_text: z.string().min(1),
+  /**
+   * Spoken when a request was moved to a fresh session because the one it named was too
+   * full to take it. The person hears a new session start; without this they would hear
+   * only that, and have no idea why. Owner's language, like the other canned sentences.
+   */
+  saturation_diverted_text: z.string().min(1),
+  /** Spoken when the target was compacted first so the request could land there after all. */
+  saturation_compacted_text: z.string().min(1),
+  /**
+   * Spoken by the monitor when a compaction it was watching did not finish. It carries the
+   * offer of the branch the router rejected, so answering it routes through the ordinary
+   * correction machinery. `{session}` is replaced with the session id.
+   */
+  saturation_compact_failed_text: z.string().min(1),
 })
   /**
    * A default outside the offered list would be a config that contradicts itself: the
@@ -106,4 +120,8 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   correction_blocked_text: "I couldn't undo that any more — I just told the session.",
   correction_undone_text: "I've undone the previous one.",
   correction_asleep_text: "That session was already asleep, so I didn't wake it for this.",
+  saturation_diverted_text: "That session was full, so I started a new one.",
+  saturation_compacted_text: "It was full, so I compacted it first and sent it there.",
+  saturation_compact_failed_text:
+    "The compaction in session {session} did not finish. Shall I send it to a fresh session instead?",
 };
