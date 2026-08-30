@@ -13,12 +13,13 @@
  * a prompt is guidance and a contract is not.
  */
 import type { RoutingContext } from "./context.ts";
+import type { Fill } from "./saturation.ts";
 
 /**
  * Bumped whenever the wording changes. The live regression run records it next to the model
  * id, so a table result can be attributed to a specific prompt rather than to "the router".
  */
-export const PROMPT_VERSION = "2026-08-28.1";
+export const PROMPT_VERSION = "2026-08-30.1";
 
 /**
  * How much of the cut answer the router is shown. It needs enough to recognise what the
@@ -34,7 +35,7 @@ You address. You never interpret the domain. Do not answer the request, do not p
 Reply with exactly one JSON object and nothing else: no prose, no explanation, no markdown fences.
 
 Allowed shapes:
-{"action":"continue","session_id":"<an id from the candidate list>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","corrects":"<optional: the exchange id this fixes>"}
+{"action":"continue","session_id":"<an id from the candidate list>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","request_kind":"invocation|follow-up","corrects":"<optional: the exchange id this fixes>"}
 {"action":"new","cwd":"<an absolute directory from the list below>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","corrects":"<optional: the exchange id this fixes>","model":"<optional, from MODELS YOU MAY BE ASKED FOR>","effort":"<optional: low|medium|high|xhigh|max>"}
 {"action":"undo","corrects":"<the exchange id to undo>","ack":"<one short spoken sentence>"}
 {"action":"clarify","question":"<one short spoken question>"}
@@ -65,7 +66,11 @@ Rules that hold in every branch:
 - The ack of a correction says only where the request goes now. For "undo" it is a plain acknowledgement ("Rendben."). In neither may you claim what happened to the mistake — no "törölve", no "visszavontam" — because whether it could be stopped is decided after you answer, and that sentence is appended for you.
 - "question" is likewise one short spoken sentence in the language of the utterance.
 - A "new" session may be asked for a specific model or effort ("csináld Fable-lel", "with Sonnet, quickly"). Set "model" only from MODELS YOU MAY BE ASKED FOR — never invent one — and drop the naming from "request", which is about the work and not about how to run it. Say the model in the ack when one was asked for. Leave both out when the utterance names neither.
-- A running session's model is fixed when it was born, so a model asked for alongside a "continue" cannot be applied. Still continue that session, and say in the ack that the model stayed as it was.`;
+- A running session's model is fixed when it was born, so a model asked for alongside a "continue" cannot be applied. Still continue that session, and say in the ack that the model stayed as it was.
+- Every "continue" carries "request_kind", and it is about the REQUEST, not about the session:
+  - "invocation" — the utterance starts the work over from the top. A recurring workflow asked for again ("run the fetch episodes workflow again", "csináld meg újra a letöltést", "do the morning inbox round"), or any request that would make sense spoken into an empty session because it carries its own subject.
+  - "follow-up" — the utterance only means anything inside the conversation already there. It refers back ("and the other one too", "yes, do it", "no, the second one"), asks about what just happened ("why did it skip that one?"), or continues that exchange's subject.
+  Each candidate's line says how full its context is. That number changes nothing about WHERE the request goes — decide that first, on the list above — but a session near full may be started fresh or compacted before the request reaches it, and "request_kind" is what decides which. When you are genuinely unsure, answer "follow-up": being wrong that way costs a pause, and being wrong the other way costs an answer to a question nobody asked.`;
 
 export function buildUserPrompt(context: RoutingContext, utterance: string, now: Date): string {
   return [
@@ -141,15 +146,26 @@ function describeCandidate(candidate: {
   status: string;
   minutes_since_active: number;
   spoken_tail: string[];
+  fill: Fill | null;
 }): string {
   const header =
     `- id: ${candidate.id} | idle ${candidate.minutes_since_active}m | status: ${candidate.status}` +
+    ` | context ${describeFill(candidate.fill)}` +
     ` | workspace: ${candidate.workspace ?? "(none)"} | title: ${candidate.title ?? "(untitled)"}`;
   const tail =
     candidate.spoken_tail.length === 0
       ? "  (has not spoken)"
       : candidate.spoken_tail.map((line) => `  spoke: "${line}"`).join("\n");
   return `${header}\n${tail}`;
+}
+
+/**
+ * Shown as a percentage rather than as tokens: the model is being asked how full a session
+ * is, not how big its window happens to be — and the windows differ five-fold between
+ * sessions, so raw counts would need dividing before they meant anything.
+ */
+function describeFill(fill: Fill | null): string {
+  return fill === null ? "unknown" : `${Math.round(fill.ratio * 100)}% full`;
 }
 
 /**

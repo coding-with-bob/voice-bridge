@@ -200,6 +200,41 @@ describe("C5 decision log entry", () => {
     }
   });
 
+  test("a continue may classify itself as a fresh invocation or a follow-up", () => {
+    for (const kind of ["invocation", "follow-up"] as const) {
+      const parsed = RouterDecisionSchema.parse({
+        action: "continue",
+        session_id: "sess-1",
+        request: "run the fetch episodes workflow again",
+        ack: "Beküldve.",
+        request_kind: kind,
+      });
+      expect(parsed).toMatchObject({ request_kind: kind });
+    }
+  });
+
+  test("the classification is optional — its absence is read as a follow-up, the safer branch", () => {
+    const parsed = RouterDecisionSchema.parse({
+      action: "continue",
+      session_id: "sess-1",
+      request: "and the other one too",
+      ack: "Beküldve.",
+    });
+    expect(parsed).not.toHaveProperty("request_kind", "invocation");
+  });
+
+  test("a classification outside the two kinds is not a classification", () => {
+    expect(() =>
+      RouterDecisionSchema.parse({
+        action: "continue",
+        session_id: "sess-1",
+        request: "r",
+        ack: "a",
+        request_kind: "maybe",
+      }),
+    ).toThrow();
+  });
+
   test("saturation is absent on the ordinary dispatch", () => {
     expect(DecisionLogEntrySchema.parse(entry).saturation).toBeUndefined();
   });

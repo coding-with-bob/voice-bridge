@@ -11,6 +11,7 @@
  * testable against fixtures without a server, a model, or a clock.
  */
 import type { PoolSession, SessionStatus } from "../omnigent/parse.ts";
+import type { Fill } from "./saturation.ts";
 import type { SpokenLogEntry } from "../contracts/spoken-log.ts";
 import type { LedgerHit } from "./ledger.ts";
 import type { DecisionLogEntry } from "../contracts/decision.ts";
@@ -31,6 +32,12 @@ export interface CandidateSession {
   status: SessionStatus;
   minutes_since_active: number;
   spoken_tail: string[];
+  /**
+   * How full this session's context already is, or null when nothing measured it. Carried
+   * on the candidate rather than looked up later because the decision and the dispatch must
+   * agree about the same reading — a second measurement between them could disagree.
+   */
+  fill: Fill | null;
 }
 
 /**
@@ -105,6 +112,13 @@ export interface ContextInput {
   candidateWindowDays: number;
   /** The latest C7 record on disk, if any; freshness is judged here, not by the caller. */
   interruption?: InterruptionRecord | null;
+  /**
+   * How full a given session is. Injected rather than read here so this module stays pure —
+   * and so a regression row can declare a candidate's fill outright instead of staging a
+   * transcript on disk to imply one. Absent means every fill is unknown, which routes as it
+   * always did.
+   */
+  fillOf?: (session: PoolSession) => Fill | null;
   now: Date;
 }
 
@@ -125,6 +139,7 @@ export function buildContext(input: ContextInput): RoutingContext {
       status: session.status,
       minutes_since_active: Math.max(0, Math.floor((nowSeconds - activeAt) / 60)),
       spoken_tail: tails.get(session.id) ?? [],
+      fill: input.fillOf?.(session) ?? null,
     }));
 
   const addressable = new Set(candidates.map((c) => c.id));
@@ -255,6 +270,8 @@ export function buildLedgerMatches(input: {
   hits: LedgerHit[];
   sessions: PoolSession[];
   alreadyOffered: Set<string>;
+  /** Same reading as the candidate list gets, for the same reason. */
+  fillOf?: (session: PoolSession) => Fill | null;
   now: Date;
 }): LedgerMatch[] {
   const nowSeconds = input.now.getTime() / 1000;
@@ -280,6 +297,7 @@ export function buildLedgerMatches(input: {
       status: session.status,
       minutes_since_active: Math.max(0, Math.floor((nowSeconds - activeAt) / 60)),
       spoken_tail: [],
+      fill: input.fillOf?.(session) ?? null,
       matched_lines: matched.lines,
       score: matched.score,
     });

@@ -13,6 +13,7 @@ const context = (overrides: Partial<RoutingContext> = {}): RoutingContext => ({
       status: "idle",
       minutes_since_active: 4,
       spoken_tail: ["The subtitles are done."],
+      fill: null,
     },
   ],
   most_recent: {
@@ -314,6 +315,7 @@ describe("buildUserPrompt", () => {
             status: "idle",
             minutes_since_active: 54_000,
             spoken_tail: [],
+            fill: null,
             matched_lines: ["The subtitle pipeline is done."],
           },
         ],
@@ -368,6 +370,7 @@ describe("buildUserPrompt", () => {
           status: "waiting",
           minutes_since_active: 1,
           spoken_tail: [],
+          fill: null,
         },
       ],
     });
@@ -413,5 +416,85 @@ describe("the barge-in bias", () => {
 
   test("no barge-in, no section — the ordinary utterance sees nothing about it", () => {
     expect(buildUserPrompt(context(), "x", NOW)).not.toContain("BARGE-IN");
+  });
+});
+
+describe("context fill on the candidate list", () => {
+  const filled = (ratio: number) => ({
+    tokens: Math.round(ratio * 200_000),
+    window: 200_000,
+    ratio,
+    source: "pool" as const,
+  });
+
+  test("each candidate says how full it is", () => {
+    const prompt = buildUserPrompt(
+      context({
+        candidates: [
+          {
+            id: "s1",
+            title: "fetch episodes",
+            workspace: "/Users/sam/dev/tv",
+            status: "idle",
+            minutes_since_active: 4,
+            spoken_tail: [],
+            fill: filled(0.8727),
+          },
+        ],
+      }),
+      "x",
+      NOW,
+    );
+    expect(prompt).toContain("context 87% full");
+  });
+
+  test("a session nothing measured says so, rather than reading as empty", () => {
+    // The distinction is the whole point: "unknown" must not look like "0% full", or the
+    // router would read an unmeasured session as the roomiest one on the list.
+    const prompt = buildUserPrompt(context(), "x", NOW);
+    expect(prompt).toContain("context unknown");
+    expect(prompt).not.toContain("context 0% full");
+  });
+
+  test("the percentage is of that session's own window, not of a fixed one", () => {
+    const prompt = buildUserPrompt(
+      context({
+        candidates: [
+          {
+            id: "s1",
+            title: "long context",
+            workspace: null,
+            status: "idle",
+            minutes_since_active: 1,
+            spoken_tail: [],
+            fill: { tokens: 250_000, window: 1_000_000, ratio: 0.25, source: "pool" },
+          },
+        ],
+      }),
+      "x",
+      NOW,
+    );
+    // 250k tokens is a quarter of this session and would be over the wall of another.
+    expect(prompt).toContain("context 25% full");
+  });
+});
+
+describe("the invocation / follow-up classification", () => {
+  test("every continue is asked for one", () => {
+    expect(SYSTEM_PROMPT).toContain('"request_kind"');
+    expect(SYSTEM_PROMPT).toContain("invocation");
+    expect(SYSTEM_PROMPT).toContain("follow-up");
+  });
+
+  test("the classification is about the request, never about the session", () => {
+    expect(SYSTEM_PROMPT).toContain("about the REQUEST, not about the session");
+  });
+
+  test("it must not disturb where the request goes", () => {
+    expect(SYSTEM_PROMPT).toContain("changes nothing about WHERE the request goes");
+  });
+
+  test("uncertainty resolves to follow-up — the recoverable error", () => {
+    expect(SYSTEM_PROMPT).toContain('genuinely unsure, answer "follow-up"');
   });
 });

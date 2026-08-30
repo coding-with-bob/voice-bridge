@@ -33,6 +33,21 @@ const candidates = z.array(CandidateSchema).optional();
  */
 const corrects = z.string().min(1).optional();
 
+/**
+ * Whether this request starts the work over or carries the thread on.
+ *
+ * It only ever matters when the target is already saturated, and there it decides
+ * everything: a fresh invocation of a recurring workflow has nothing to lose by moving to a
+ * clean session, while a genuine follow-up would be answered wrongly — or not at all —
+ * anywhere but in the conversation that holds its subject.
+ *
+ * Optional, and its absence means `follow-up`. That asymmetry is deliberate: guessing
+ * "follow-up" wrongly costs a compaction's latency, guessing "invocation" wrongly costs a
+ * wrong answer, and only one of those is recoverable by waiting.
+ */
+export const RequestKindSchema = z.enum(["invocation", "follow-up"]);
+export type RequestKind = z.infer<typeof RequestKindSchema>;
+
 export const ContinueDecisionSchema = z.object({
   action: z.literal("continue"),
   session_id: z.string().min(1),
@@ -40,6 +55,8 @@ export const ContinueDecisionSchema = z.object({
   request: z.string().min(1),
   /** One short sentence spoken back immediately, before the work starts. */
   ack: z.string().min(1),
+  /** Starts the work over, or carries the thread on. Read only when the target is full. */
+  request_kind: RequestKindSchema.optional(),
   corrects,
   candidates,
 });
