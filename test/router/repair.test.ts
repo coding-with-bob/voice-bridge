@@ -51,12 +51,23 @@ function stub(state: SessionState) {
   return { calls, deps };
 }
 
-const idle: SessionState = { status: "idle", pending_inputs: [], runner_online: true };
-const asleep: SessionState = { status: "idle", pending_inputs: [], runner_online: false };
+const idle: SessionState = {
+  status: "idle",
+  pending_inputs: [],
+  runner_online: true,
+  terminal_launch_args: null,
+};
+const asleep: SessionState = {
+  status: "idle",
+  pending_inputs: [],
+  runner_online: false,
+  terminal_launch_args: null,
+};
 const running = (pending: string[] = []): SessionState => ({
   status: "running",
   pending_inputs: pending,
   runner_online: true,
+  terminal_launch_args: null,
 });
 
 describe("isDeletableMistake — the fence, not the care", () => {
@@ -227,7 +238,12 @@ describe("repairPrevious", () => {
   });
 
   test("unknown liveness is treated as awake — a note beats a wrong guess", async () => {
-    const { calls, deps } = stub({ status: "idle", pending_inputs: [], runner_online: null });
+    const { calls, deps } = stub({
+      status: "idle",
+      pending_inputs: [],
+      runner_online: null,
+      terminal_launch_args: null,
+    });
     const previous = entry({
       decision: { action: "continue", session_id: "sess-x", request: "r", ack: "a" },
       target_session_id: "sess-x",

@@ -96,7 +96,12 @@ function harness(options: {
       interrupt: async () => {},
       deleteSession: async () => {},
       compactSession: async () => {},
-      sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
+      sessionState: async () => ({
+        status: "idle" as const,
+        pending_inputs: [],
+        runner_online: true,
+        terminal_launch_args: ["--permission-mode", "bypassPermissions"],
+      }),
     },
     config: { ...DEFAULT_CONFIG, home_dir: home },
     paths: pathsFor(home),

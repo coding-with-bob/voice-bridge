@@ -105,10 +105,11 @@ minute:
 - `default_voice` — `say:Samantha` out of the box, a macOS system voice that needs no key at all
   (`say -v ?` lists what your machine has, including other languages). `elevenlabs:<voice-id>` is
   the upgrade, and [Voice](#4-voice-optional-but-the-point) is how to wire it.
-- The eight sentences the bridge speaks **for itself**, never through a session:
+- The ten sentences the bridge speaks **for itself**, never through a session:
   `clarify_fallback_text`, the three `correction_*_text` sentences (`undone`, `blocked`,
-  `asleep`), and the four `saturation_*_text` ones (`diverted`, `compacted`, `compact_failed`,
-  `asleep`). They are ordinary config strings with plain-English defaults — set them to whatever
+  `asleep`), the four `saturation_*_text` ones (`diverted`, `compacted`, `compact_failed`,
+  `asleep`), and the two `permission_*_text` ones (`diverted`, `parked`). They are ordinary
+  config strings with plain-English defaults — set them to whatever
   language you actually talk to the machine in (mine are Hungarian). Keep the word *session*
   untranslated in all of them: it is what makes "I started a new session" and "I sent it to the
   session" distinguishable by ear, which is the whole mechanism by which you catch a misroute.
@@ -392,6 +393,36 @@ the decision log: a silent success and a silent bug must not look the same.
 The thresholds are deliberately well under the wall. The usable ceiling is about 90% of nominal —
 Claude Code reserves the top for the answer itself, and says so in the pane ("81% context …
 Context low (9% remaining)") — and the session that died did so at 87.3%.
+
+## A session that stops to ask is not a place to send a spoken request
+
+Every session this bridge creates is born with `--permission-mode bypassPermissions` (D10): a
+spoken request runs unattended or it does not run at all. But the router can `continue` into a
+session the bridge did **not** create — one born in the Omnigent web UI, whose launch args carry
+no mode. Cold-resumed, such a session comes up in Claude Code's default mode and parks on its
+first permission prompt, silently, while the ack has already told you it is running. Measured
+2026-08-31, on the first voice `continue` into a UI-born session: the daily inbox routine, parked
+on an approval nobody was watching for.
+
+The mode cannot be switched programmatically on a live session — `--permission-mode` is
+launch-only, and Omnigent's own shift+tab cycle excludes bypass ("only joins it when launched
+into") — so the guard does not try. Before a `continue` is dispatched, the target's launch args
+are read off its snapshot (null for a UI-born session, measured live), and a target that would
+stop to ask is handled on the same asymmetry the saturation ladder stands on:
+
+- an **invocation** is diverted to a fresh session in the same workspace — bypass-born by
+  construction, and the ack says why;
+- a **follow-up** is parked: nothing is dispatched, and the warning is the whole spoken answer,
+  because a follow-up delivered anyway would be exactly the silent stall the guard exists to
+  prevent. What happens next — a fresh session by voice, or the prompt answered at the
+  computer — is yours to pick.
+
+A divert is also a permission widening: the fresh session runs unattended where the old one
+would have asked. So it is bounded to the placements the router may offer at all (a direct child
+of the projects root, or home); outside that bound the guard parks rather than widens, whatever
+kind the request was. An unreadable snapshot changes nothing — the guard acts on a measurement,
+never on the absence of one — and the decision log records every intervention with the session
+it kept the request away from.
 
 ## Known platform quirks
 

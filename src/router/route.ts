@@ -28,6 +28,7 @@ import {
 import { appendDecisionEntry, dispatchEvents, readDecisionEntries } from "./decision-log.ts";
 import { checkExecutable, executeDecision, normalizeDecision } from "./execute.ts";
 import { planForSaturation, type SaturationPlan } from "./ladder.ts";
+import { planForPermission, type LaunchArgsReading, type PermissionPlan } from "./permission-guard.ts";
 import { readFill, type Fill } from "./saturation.ts";
 import { spawnCompactWatch } from "./compact-watch-spawn.ts";
 import { grepSpokenLedger, readSpokenEntries } from "./ledger.ts";
@@ -120,6 +121,8 @@ export interface RouteResult {
   saturation?: DecisionLogEntry["saturation"];
   /** The session a compaction was asked for before the dispatch, when one was. */
   compacted?: string | null;
+  /** The permission guard's intervention, when one happened; mirrors the log entry. */
+  permission_guard?: DecisionLogEntry["permission_guard"];
   latency_ms: number;
   context_digest: string;
 }
@@ -153,6 +156,7 @@ async function routeUnderLock(
   let pendingId: string | null = null;
   let repair: RepairResult | null = null;
   let plan: SaturationPlan | null = null;
+  let permission: PermissionPlan | null = null;
 
   if (!fallback && deps.dryRun !== true) {
     try {
@@ -169,6 +173,24 @@ async function routeUnderLock(
           disregardText: disregardTextFor,
         });
       }
+      // Whether the target would run this unattended at all is decided first: a session
+      // born outside the bridge (no bypassPermissions on its launch args) parks on its
+      // first permission prompt, silently, and no amount of room in its context helps.
+      if (decision.action === "continue") {
+        const guard = planForPermission({
+          decision,
+          reading: await launchArgsOf(decision.session_id, deps),
+          context,
+          placement: { projectsRoot: deps.projectsRoot, homeDir: deps.config.home_dir },
+          texts: {
+            diverted: deps.config.permission_diverted_text,
+            parked: deps.config.permission_parked_text,
+          },
+        });
+        decision = guard.decision;
+        permission = guard;
+      }
+
       // How full the target already is decides whether it can take this at all. Measured
       // before the dispatch and never after: a reading taken afterwards would describe a
       // context this very request had already grown.
@@ -225,9 +247,9 @@ async function routeUnderLock(
     }
   }
 
-  const spoken = withSaturationNote(
-    spokenWithRepair(spokenTextOf(decision), repair, deps.config),
-    plan,
+  const spoken = withPermissionNote(
+    withSaturationNote(spokenWithRepair(spokenTextOf(decision), repair, deps.config), plan),
+    permission,
   );
   const reach = describeReachback(decision, targetSessionId, attempt);
 
@@ -263,6 +285,7 @@ async function routeUnderLock(
           },
         }),
     ...(plan?.saturation == null ? {} : { saturation: plan.saturation }),
+    ...(permission?.record == null ? {} : { permission_guard: permission.record }),
     reachback: reach.reachback,
     ...(reach.reason === undefined ? {} : { reachback_reason: reach.reason }),
     peeked: attempt.peeked,
@@ -323,6 +346,7 @@ async function routeUnderLock(
         }),
     ...(plan?.saturation == null ? {} : { saturation: plan.saturation }),
     ...(plan?.compact == null ? {} : { compacted: plan.compact }),
+    ...(permission?.record == null ? {} : { permission_guard: permission.record }),
     latency_ms: attempt.latencyMs,
     context_digest: context.digest,
   };
@@ -338,6 +362,11 @@ async function routeUnderLock(
  */
 function withSaturationNote(ack: string, plan: SaturationPlan | null): string {
   return plan?.ackSuffix == null ? ack : `${ack} ${plan.ackSuffix}`;
+}
+
+/** The same sentence-appending, for the permission guard's divert; a park replaces the ack instead. */
+function withPermissionNote(ack: string, permission: PermissionPlan | null): string {
+  return permission?.ackSuffix == null ? ack : `${ack} ${permission.ackSuffix}`;
 }
 
 /**
@@ -547,6 +576,19 @@ async function canCompact(sessionId: string, deps: RouteDeps): Promise<boolean> 
   } catch {
     // The dispatch that follows will surface a real outage; this check must not invent one.
     return true;
+  }
+}
+
+/**
+ * The target's launch args, read the same way `canCompact` reads liveness — and failing
+ * the same way: a snapshot that cannot be read yields "unknown", never a verdict. The
+ * guard acts only on a measurement; the dispatch that follows surfaces any real outage.
+ */
+async function launchArgsOf(sessionId: string, deps: RouteDeps): Promise<LaunchArgsReading> {
+  try {
+    return { known: true, args: (await deps.client.sessionState(sessionId)).terminal_launch_args };
+  } catch {
+    return { known: false };
   }
 }
 

@@ -1150,6 +1150,9 @@ export async function runCase(
           status: "idle" as const,
           pending_inputs: [],
           runner_online: testCase.asleep === true ? false : true,
+          // The table's sessions are bridge-born; the permission guard is exercised by its
+          // own tests, not as a side effect of every row here.
+          terminal_launch_args: ["--permission-mode", "bypassPermissions"],
         }),
       },
       config: { ...DEFAULT_CONFIG, home_dir: home },

@@ -26,10 +26,9 @@
  * anyway), such a request falls to the follow-up branch: compacted at the hard threshold,
  * untouched below it. The request still lands, in the only place it can.
  */
-import { dirname, resolve } from "node:path";
 import type { RouterDecision } from "../contracts/decision.ts";
 import type { Saturation, SaturationAlternative } from "../contracts/decision.ts";
-import type { PlacementBounds } from "./execute.ts";
+import { isOfferedPlacement, type PlacementBounds } from "./execute.ts";
 import type { RoutingContext } from "./context.ts";
 import { bandFor, type Fill } from "./saturation.ts";
 
@@ -168,7 +167,13 @@ function record(
   };
 }
 
-function findCandidate(
+/**
+ * The candidate (or ledger-match) row behind a session id — the router's own view of the
+ * target, which is where its workspace lives. Exported for the permission guard, which
+ * needs the same lookup for the same reason the ladder does: a divert has to be born
+ * somewhere, and the context is the only place that knows where the target lived.
+ */
+export function findCandidate(
   context: RoutingContext,
   sessionId: string,
 ): { workspace: string | null; fill: Fill | null } | null {
@@ -179,11 +184,3 @@ function findCandidate(
   );
 }
 
-/** The same bound the executability check enforces; a divert that it would refuse is no divert. */
-function isOfferedPlacement(cwd: string, bounds: PlacementBounds): boolean {
-  const resolved = resolve(cwd);
-  if (resolved === resolve(bounds.homeDir)) return true;
-  return (
-    dirname(resolved) === resolve(bounds.projectsRoot) && resolved !== resolve(bounds.projectsRoot)
-  );
-}

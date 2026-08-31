@@ -65,17 +65,30 @@ export interface SessionState {
    * an awake pause. `null` when the snapshot carried no liveness: unknown, never asleep.
    */
   runner_online: boolean | null;
+  /**
+   * The argv the runner relaunches this session's terminal with — where a session's
+   * permission mode durably lives, since `--permission-mode` is launch-only. A bridge-born
+   * session carries `bypassPermissions` here; a web-UI-born one carries `null` (measured
+   * live 2026-08-31). The permission guard reads this to keep a voice request from landing
+   * on a session that would stop to ask for approvals nobody is watching for.
+   */
+  terminal_launch_args: string[] | null;
 }
 
 export function parseSessionState(raw: unknown): SessionState {
   const record = unwrap(raw);
   const pending = asArray(record?.pending_inputs) ?? [];
+  const launchArgs = asArray(record?.terminal_launch_args);
   return {
     status: asStatus(record?.status),
     pending_inputs: pending
       .map((entry) => asString(unwrap(entry)?.pending_id))
       .filter((id): id is string => id !== null && id !== ""),
     runner_online: typeof record?.runner_online === "boolean" ? record.runner_online : null,
+    terminal_launch_args:
+      launchArgs === null
+        ? null
+        : launchArgs.filter((entry): entry is string => typeof entry === "string"),
   };
 }
 

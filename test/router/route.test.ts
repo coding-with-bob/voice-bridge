@@ -29,6 +29,13 @@ afterEach(() => {
 
 const NOW = new Date("2026-08-15T12:00:00.000Z");
 
+/**
+ * What every bridge-born session carries; the harness default, so the permission guard is
+ * invisible to every test that is not about it — exactly as it is invisible in production
+ * until a routed-to session turns out to have been born somewhere else.
+ */
+const BYPASS_ARGS = ["--permission-mode", "bypassPermissions"];
+
 const session = (overrides: Partial<PoolSession> & { id: string }): PoolSession => ({
   title: "subtitle pipeline",
   workspace: "/Users/sam/dev/website",
@@ -67,7 +74,12 @@ function harness(overrides: Partial<RouteDeps> = {}) {
       interrupt: async () => {},
       deleteSession: async () => {},
       compactSession: async () => {},
-      sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
+      sessionState: async () => ({
+        status: "idle" as const,
+        pending_inputs: [],
+        runner_online: true,
+        terminal_launch_args: BYPASS_ARGS,
+      }),
     },
     config: { ...DEFAULT_CONFIG, home_dir: home },
     paths: pathsFor(home),
@@ -254,7 +266,12 @@ describe("route — the deterministic fallback", () => {
         interrupt: async () => {},
         deleteSession: async () => {},
         compactSession: async () => {},
-        sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
+        sessionState: async () => ({
+        status: "idle" as const,
+        pending_inputs: [],
+        runner_online: true,
+        terminal_launch_args: BYPASS_ARGS,
+      }),
       },
     });
     await expectFallback(deps, spoken, "dispatch failed");
@@ -288,7 +305,12 @@ describe("route — hard failures stay hard", () => {
         interrupt: async () => {},
         deleteSession: async () => {},
         compactSession: async () => {},
-        sessionState: async () => ({ status: "idle" as const, pending_inputs: [], runner_online: true }),
+        sessionState: async () => ({
+        status: "idle" as const,
+        pending_inputs: [],
+        runner_online: true,
+        terminal_launch_args: BYPASS_ARGS,
+      }),
       },
     });
     await expect(route("do the thing", deps)).rejects.toThrow(RouteError);
@@ -505,5 +527,119 @@ describe("route — the quiet window ends with the ack (C7c)", () => {
     const { deps } = harness();
     await route("and the other one too", deps);
     expect(existsSync(pauseMarkerPath(home))).toBe(false);
+  });
+});
+
+describe("the permission guard — a continue must not land on a session that would stop to ask", () => {
+  /**
+   * The incident this guards against, measured 2026-08-31: a web-UI-born session
+   * (terminal_launch_args null) was routed into by voice, cold-resumed in default mode,
+   * and parked on a permission prompt nobody was watching for.
+   */
+  const continueDecision = (extra: object = {}) =>
+    modelReturning(
+      JSON.stringify({
+        action: "continue",
+        session_id: "s1",
+        request: "run the inbox triage",
+        ack: "Sent to the inbox session.",
+        ...extra,
+      }),
+    );
+
+  function guardHarness(options: {
+    launchArgs: string[] | null | "throws";
+    requestKind?: "invocation" | "follow-up";
+    workspace?: string;
+  }) {
+    const base = harness();
+    const sessions = [session({ id: "s1", workspace: options.workspace ?? workspace })];
+    return {
+      ...base,
+      deps: {
+        ...base.deps,
+        client: {
+          ...base.deps.client,
+          listSessions: async () => sessions,
+          sessionState: async () => {
+            if (options.launchArgs === "throws") throw new Error("snapshot unavailable");
+            return {
+              status: "idle" as const,
+              pending_inputs: [],
+              runner_online: true,
+              terminal_launch_args: options.launchArgs,
+            };
+          },
+        },
+        modelCall: continueDecision(
+          options.requestKind === undefined ? {} : { request_kind: options.requestKind },
+        ),
+      },
+    };
+  }
+
+  test("an invocation is diverted to a fresh session in the same workspace, and the ack says why", async () => {
+    const h = guardHarness({ launchArgs: null, requestKind: "invocation" });
+    const result = await route("run the inbox triage", h.deps);
+
+    expect(h.created).toHaveLength(1);
+    expect(h.created[0]!.workspace).toBe(workspace);
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]!.id).toBe("conv_fresh");
+    expect(result.executed).toBe(true);
+    expect(result.spoken).toContain(DEFAULT_CONFIG.permission_diverted_text);
+
+    const entry = logOf().at(-1)!;
+    expect(entry.permission_guard).toEqual({ session_id: "s1", outcome: "diverted-to-new" });
+    expect(entry.target_session_id).toBe("conv_fresh");
+  });
+
+  test("a follow-up is parked: nothing is sent, the warning is the whole answer", async () => {
+    const h = guardHarness({ launchArgs: null, requestKind: "follow-up" });
+    const result = await route("and add the summary too", h.deps);
+
+    expect(h.messages).toHaveLength(0);
+    expect(h.created).toHaveLength(0);
+    expect(result.executed).toBe(false);
+    expect(result.spoken).toBe(DEFAULT_CONFIG.permission_parked_text);
+
+    const entry = logOf().at(-1)!;
+    expect(entry.permission_guard).toEqual({ session_id: "s1", outcome: "parked" });
+    expect(entry.executed).toBe(false);
+  });
+
+  test("an invocation whose workspace is outside the offered placements parks too — the guard never widens the bound", async () => {
+    const h = guardHarness({
+      launchArgs: null,
+      requestKind: "invocation",
+      workspace: "/opt/elsewhere",
+    });
+    const result = await route("run the inbox triage", h.deps);
+
+    expect(h.messages).toHaveLength(0);
+    expect(h.created).toHaveLength(0);
+    expect(result.spoken).toBe(DEFAULT_CONFIG.permission_parked_text);
+  });
+
+  test("a bypass-born session is untouched — the everyday case stays invisible", async () => {
+    const h = guardHarness({
+      launchArgs: ["--permission-mode", "bypassPermissions"],
+      requestKind: "invocation",
+    });
+    await route("run the inbox triage", h.deps);
+
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]!.id).toBe("s1");
+    expect(h.created).toHaveLength(0);
+    expect(logOf().at(-1)!.permission_guard).toBeUndefined();
+  });
+
+  test("an unreadable snapshot dispatches as decided: the guard acts on a measurement, never on its absence", async () => {
+    const h = guardHarness({ launchArgs: "throws", requestKind: "invocation" });
+    await route("run the inbox triage", h.deps);
+
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]!.id).toBe("s1");
+    expect(logOf().at(-1)!.permission_guard).toBeUndefined();
   });
 });

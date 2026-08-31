@@ -100,6 +100,20 @@ export const BobConfigSchema = z.strictObject({
    * to pick.
    */
   saturation_asleep_text: z.string().min(1),
+  /**
+   * Spoken when an invocation was moved to a fresh session because the one the router
+   * chose was not born in bypass mode and would have stopped at its first permission
+   * prompt — a session created in the web UI, not by this bridge. Appended to the ack,
+   * like the saturation divert sentence and for the same reason: the person asked for one
+   * session and hears a new one start.
+   */
+  permission_diverted_text: z.string().min(1),
+  /**
+   * Spoken when a follow-up aimed at such a session was not sent at all. It replaces the
+   * ack: nothing was dispatched, and saying so — with what can be done instead — beats an
+   * ack over a request that would have parked on a prompt nobody is watching for.
+   */
+  permission_parked_text: z.string().min(1),
 })
   /**
    * A default outside the offered list would be a config that contradicts itself: the
@@ -134,4 +148,9 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
     "The compaction in session {session} did not finish. Shall I send it to a fresh session instead?",
   saturation_asleep_text:
     "That session is full and asleep, so I cannot compact it first. Shall I start a new session instead?",
+  permission_diverted_text:
+    "That session would stop to wait for approvals, so I started a new session instead.",
+  permission_parked_text:
+    "That session would stop to wait for approvals, so I did not send your request. " +
+    "Ask for a new session, or take it at the computer.",
 };

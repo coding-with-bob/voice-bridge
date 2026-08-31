@@ -210,4 +210,40 @@ describe("parseSessionState — the repair's view of a session", () => {
     const state = parseSessionState({ status: "idle", pending_inputs: [] });
     expect(state.runner_online).toBeNull();
   });
+
+  /**
+   * The launch args are how a session's permission mode survives its process: the runner
+   * relaunches from them on cold-resume. The permission guard reads them to tell a
+   * bridge-born session (bypassPermissions on the args) from one born in the web UI
+   * (null — measured live 2026-08-31 on exactly the session that motivated the guard).
+   */
+  test("reads terminal_launch_args, and a null stays null rather than becoming an empty list", () => {
+    const withArgs = parseSessionState({
+      status: "idle",
+      pending_inputs: [],
+      terminal_launch_args: ["--permission-mode", "bypassPermissions"],
+    });
+    expect(withArgs.terminal_launch_args).toEqual(["--permission-mode", "bypassPermissions"]);
+
+    const uiBorn = parseSessionState({
+      status: "idle",
+      pending_inputs: [],
+      terminal_launch_args: null,
+    });
+    expect(uiBorn.terminal_launch_args).toBeNull();
+  });
+
+  test("malformed launch args degrade to null, and non-string entries are dropped", () => {
+    expect(
+      parseSessionState({ status: "idle", pending_inputs: [], terminal_launch_args: "oops" })
+        .terminal_launch_args,
+    ).toBeNull();
+    expect(
+      parseSessionState({
+        status: "idle",
+        pending_inputs: [],
+        terminal_launch_args: ["--effort", 7, "high"],
+      }).terminal_launch_args,
+    ).toEqual(["--effort", "high"]);
+  });
 });

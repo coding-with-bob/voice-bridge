@@ -217,6 +217,20 @@ export const SaturationSchema = z.object({
 export type Saturation = z.infer<typeof SaturationSchema>;
 
 /**
+ * What the permission guard did to a `continue` whose target would stop to ask for
+ * approvals — a session born outside the bridge, without `bypassPermissions` on its launch
+ * args. Present only when the guard acted; its absence is the ordinary case. The session
+ * id is the target the router chose, recorded because the rewritten decision no longer
+ * names it: a divert's entry says `new`, a park's says `clarify`, and the audit question
+ * is always "kept away from *which* session, and why".
+ */
+export const PermissionGuardSchema = z.object({
+  session_id: z.string().min(1),
+  outcome: z.enum(["diverted-to-new", "parked"]),
+});
+export type PermissionGuard = z.infer<typeof PermissionGuardSchema>;
+
+/**
  * One line per invocation in `~/bob/logs/route-decisions.jsonl`.
  * The `executed: true` entries double as the dispatch half of C2's recency derivation.
  */
@@ -284,6 +298,11 @@ export const DecisionLogEntrySchema = z.object({
    * ordinary dispatch: a session with room changes nothing and records nothing.
    */
   saturation: SaturationSchema.optional(),
+  /**
+   * The permission guard's intervention, when one happened. Absent on every ordinary
+   * dispatch: a bypass-born target changes nothing and records nothing.
+   */
+  permission_guard: PermissionGuardSchema.optional(),
   /** `continue` to a session inactive beyond the candidate window. */
   reachback: z.boolean(),
   /** Why that session: the model's own reason, or the ledger query that surfaced it. */

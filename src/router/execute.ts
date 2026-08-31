@@ -105,10 +105,18 @@ export function checkExecutable(
  * root, or the home directory. "Any directory that exists" is a much larger set, and these
  * sessions are born with bypassPermissions — the permission model leans on being pointed at
  * an owned workspace. The prompt already says so; this is what holds it to it.
+ *
+ * Exported because it is the one definition of the bound: the saturation ladder and the
+ * permission guard both refuse to divert a request anywhere this check would refuse to
+ * create a session. `cwd` is resolved here so a workspace read off the pool (which nothing
+ * normalized) is measured against the same yardstick as a decision's already-expanded path.
  */
-function isOfferedPlacement(cwd: string, bounds: PlacementBounds): boolean {
-  if (cwd === resolve(bounds.homeDir)) return true;
-  return dirname(cwd) === resolve(bounds.projectsRoot) && cwd !== resolve(bounds.projectsRoot);
+export function isOfferedPlacement(cwd: string, bounds: PlacementBounds): boolean {
+  const resolved = resolve(cwd);
+  if (resolved === resolve(bounds.homeDir)) return true;
+  return (
+    dirname(resolved) === resolve(bounds.projectsRoot) && resolved !== resolve(bounds.projectsRoot)
+  );
 }
 
 function isDirectory(path: string): boolean {

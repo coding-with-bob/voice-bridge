@@ -260,6 +260,17 @@ export const CONFIG_TEMPLATE = `# Hey Bob — configuration (contract C3).
 # success — the branch that would have made room cannot run, so you are asked instead.
 # Default: "That session is full and asleep, so I cannot compact it first. Shall I start a new session instead?"
 # saturation_asleep_text: "That one is full and asleep. New session instead?"
+
+# Spoken when an invocation aimed at a session born outside the bridge (no bypassPermissions
+# on its launch args — it would stop at its first permission prompt) was moved to a fresh
+# session in the same workspace instead.
+# Default: "That session would stop to wait for approvals, so I started a new session instead."
+# permission_diverted_text: "That one would wait for approvals — new session started."
+
+# Spoken when a follow-up aimed at such a session was NOT sent: a follow-up means nothing
+# outside its conversation, so nothing is dispatched and this warning is the whole answer.
+# Default: "That session would stop to wait for approvals, so I did not send your request. Ask for a new session, or take it at the computer."
+# permission_parked_text: "That one waits for approvals; I held your request."
 `;
 
 /** The keys the template documents — the list the tests hold it to. */
@@ -285,4 +296,6 @@ export const CONFIG_TEMPLATE_KEYS = [
   "saturation_compacted_text",
   "saturation_compact_failed_text",
   "saturation_asleep_text",
+  "permission_diverted_text",
+  "permission_parked_text",
 ] as const;
