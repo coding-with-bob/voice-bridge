@@ -417,12 +417,27 @@ stop to ask is handled on the same asymmetry the saturation ladder stands on:
   prevent. What happens next — a fresh session by voice, or the prompt answered at the
   computer — is yours to pick.
 
+A park is a held request, not a dead end. The next routing sees what was held, where it was
+headed, and the question that was asked, so "new session" on its own is enough to release it —
+the words the warning itself offers. That answer is usually a fragment carrying no subject
+("start it in a new session"), and until the park became a fact the router could see, such a
+fragment arrived as a fresh request with nothing to be about: measured 2026-08-31, four minutes
+after the guard went live, when a mis-transcribed answer routed as a search for a session that
+did not exist. The park is derived from the decision log like everything else here, expires with
+the follow-up window, and — unlike the barge-in bias — survives an unrelated request in between,
+because someone answering a different question does not close an open one. A decision that
+answers it says so, and the log records which park it answered.
+
 A divert is also a permission widening: the fresh session runs unattended where the old one
 would have asked. So it is bounded to the placements the router may offer at all (a direct child
 of the projects root, or home); outside that bound the guard parks rather than widens, whatever
 kind the request was. An unreadable snapshot changes nothing — the guard acts on a measurement,
 never on the absence of one — and the decision log records every intervention with the session
-it kept the request away from.
+it kept the request away from, alongside `decision_as_routed`: what the model actually answered
+before the rewrite replaced it. Without that field a park's entry reads as a bare `clarify` and
+has lost the `request_kind` the branch turned on, so the log cannot say why a request parked
+rather than diverted — a question first asked of a live log on 2026-08-31, and answerable then
+only by re-querying the pool for a workspace.
 
 ## Known platform quirks
 
