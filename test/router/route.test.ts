@@ -642,4 +642,136 @@ describe("the permission guard — a continue must not land on a session that wo
     expect(h.messages[0]!.id).toBe("s1");
     expect(logOf().at(-1)!.permission_guard).toBeUndefined();
   });
+
+  /**
+   * A park's entry says `clarify` and has lost the `request_kind` the branch turned on, so
+   * without this the log cannot answer "why parked rather than diverted" — the question the
+   * 2026-08-31 log could only answer by re-querying the pool for a workspace.
+   */
+  test("the log keeps what the model routed, when a rewrite replaced it", async () => {
+    const h = guardHarness({ launchArgs: null, requestKind: "follow-up" });
+    await route("and add the summary too", h.deps);
+
+    const entry = logOf().at(-1)!;
+    expect(entry.decision?.action).toBe("clarify");
+    expect(entry.decision_as_routed).toMatchObject({
+      action: "continue",
+      session_id: "s1",
+      request_kind: "follow-up",
+    });
+  });
+
+  test("an untouched decision keeps no second copy of itself", async () => {
+    const { deps } = harness();
+    await route("and the other one too", deps);
+    expect(logOf().at(-1)!.decision_as_routed).toBeUndefined();
+  });
+});
+
+describe("answering a request the guard parked", () => {
+  const PARK_TS = "2026-08-15T11:57:00.000Z";
+
+  function seedPark(overrides: Record<string, unknown> = {}) {
+    mkdirSync(join(home, "logs"), { recursive: true });
+    writeFileSync(
+      pathsFor(home).decisionLog,
+      `${JSON.stringify({
+        ts: PARK_TS,
+        utterance: "run the inbox triage, only the rules and the daily brief",
+        context_digest: "1 candidates",
+        decision: { action: "clarify", question: "That one waits for approvals." },
+        decision_as_routed: {
+          action: "continue",
+          session_id: "s1",
+          request: "Run the inbox triage, only the rules and the daily brief",
+          ack: "Sent to the inbox session.",
+          request_kind: "invocation",
+        },
+        permission_guard: { session_id: "s1", outcome: "parked" },
+        latency_ms: 900,
+        model: "claude-opus-5",
+        target_session_id: null,
+        executed: false,
+        reachback: false,
+        peeked: false,
+        fallback: false,
+        ...overrides,
+      })}\n`,
+      "utf8",
+    );
+  }
+
+  test("the held request reaches the prompt, so a fragment has something to answer", async () => {
+    seedPark();
+    let seenPrompt = "";
+    const { deps } = harness({
+      modelCall: async (request) => {
+        seenPrompt = request.user;
+        return { raw: JSON.stringify({ action: "clarify", question: "q" }), latencyMs: 1 };
+      },
+    });
+    await route("start it in a new session", deps);
+
+    expect(seenPrompt).toContain("PARKED REQUEST");
+    expect(seenPrompt).toContain("Run the inbox triage, only the rules and the daily brief");
+  });
+
+  test("a decision that says it answered the park is logged against that park's timestamp", async () => {
+    seedPark();
+    const { deps } = harness({
+      modelCall: modelReturning(
+        JSON.stringify({
+          action: "new",
+          cwd: workspace,
+          request: "Run the inbox triage, only the rules and the daily brief",
+          ack: "New session: project.",
+          resolves_park: true,
+        }),
+      ),
+    });
+    await route("start it in a new session", deps);
+    expect(logOf().at(-1)!.resolves_park).toBe(PARK_TS);
+  });
+
+  test("a park that was answered is not offered a second time", async () => {
+    seedPark();
+    const { deps } = harness({
+      modelCall: modelReturning(
+        JSON.stringify({
+          action: "new",
+          cwd: workspace,
+          request: "Run the inbox triage",
+          ack: "New session: project.",
+          resolves_park: true,
+        }),
+      ),
+    });
+    await route("start it in a new session", deps);
+
+    let seenPrompt = "";
+    const second = harness({
+      modelCall: async (request) => {
+        seenPrompt = request.user;
+        return { raw: JSON.stringify({ action: "clarify", question: "q" }), latencyMs: 1 };
+      },
+    });
+    await route("something else entirely", second.deps);
+    expect(seenPrompt).not.toContain("PARKED REQUEST");
+  });
+
+  test("claiming to answer a park nobody is holding records nothing", async () => {
+    const { deps } = harness({
+      modelCall: modelReturning(
+        JSON.stringify({
+          action: "new",
+          cwd: workspace,
+          request: "r",
+          ack: "New session: project.",
+          resolves_park: true,
+        }),
+      ),
+    });
+    await route("do the thing", deps);
+    expect(logOf().at(-1)!.resolves_park).toBeUndefined();
+  });
 });

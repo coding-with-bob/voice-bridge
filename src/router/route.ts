@@ -149,6 +149,10 @@ async function routeUnderLock(
   const context = attempt.context;
 
   let decision = attempt.decision;
+  // What the model answered, kept before anything can rewrite it. The guard, the ladder and
+  // a failed dispatch all replace `decision` in place, and each replacement destroys the
+  // field the branch turned on — so the log would otherwise be unable to say why.
+  const asRouted = attempt.decision;
   let fallback = attempt.fallbackReason !== undefined;
   let fallbackReason = attempt.fallbackReason;
   let executed = false;
@@ -252,6 +256,12 @@ async function routeUnderLock(
     permission,
   );
   const reach = describeReachback(decision, targetSessionId, attempt);
+  const resolvedPark =
+    context.parked !== null &&
+    (asRouted.action === "continue" || asRouted.action === "new") &&
+    asRouted.resolves_park === true
+      ? context.parked.ts
+      : null;
 
   const entry: DecisionLogEntry = {
     ts: now().toISOString(),
@@ -284,6 +294,11 @@ async function routeUnderLock(
             interrupted_text: context.interruption.interrupted_text,
           },
         }),
+    ...(sameDecision(asRouted, decision) ? {} : { decision_as_routed: asRouted }),
+    // The model's own statement that this answered the standing park, resolved to that
+    // park's address. A claim with nothing standing is dropped rather than refused: it
+    // addresses nothing, so there is nothing for it to get wrong.
+    ...(resolvedPark === null ? {} : { resolves_park: resolvedPark }),
     ...(plan?.saturation == null ? {} : { saturation: plan.saturation }),
     ...(permission?.record == null ? {} : { permission_guard: permission.record }),
     reachback: reach.reachback,
@@ -628,6 +643,25 @@ function fallbackDecision(config: BobConfig): RouterDecision {
  * from, because it cannot be reconstructed later. This is what decides, at correction time,
  * whether the turn then running belongs to this dispatch (see repair.ts).
  */
+/**
+ * Whether the decision that was executed is still the one the model gave.
+ *
+ * Compared by value, not by reference: the guard and the ladder both rebuild the decision
+ * with a spread when they act, and both return the original object untouched when they do
+ * not — so reference equality would happen to work today and break the first time either
+ * one rebuilds a decision it did not change. Key order is normalised because a spread does
+ * not preserve it.
+ */
+function sameDecision(left: RouterDecision, right: RouterDecision): boolean {
+  return canonical(left) === canonical(right);
+}
+
+function canonical(decision: RouterDecision): string {
+  return JSON.stringify(
+    Object.fromEntries(Object.entries(decision).sort(([a], [b]) => a.localeCompare(b))),
+  );
+}
+
 function targetStatusAtDispatch(decision: RouterDecision, context: RoutingContext): string {
   if (decision.action === "new") return "new";
   if (decision.action !== "continue") return "unknown";

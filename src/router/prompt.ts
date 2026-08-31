@@ -19,7 +19,7 @@ import type { Fill } from "./saturation.ts";
  * Bumped whenever the wording changes. The live regression run records it next to the model
  * id, so a table result can be attributed to a specific prompt rather than to "the router".
  */
-export const PROMPT_VERSION = "2026-08-30.1";
+export const PROMPT_VERSION = "2026-08-31.1";
 
 /**
  * How much of the cut answer the router is shown. It needs enough to recognise what the
@@ -35,8 +35,8 @@ You address. You never interpret the domain. Do not answer the request, do not p
 Reply with exactly one JSON object and nothing else: no prose, no explanation, no markdown fences.
 
 Allowed shapes:
-{"action":"continue","session_id":"<an id from the candidate list>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","request_kind":"invocation|follow-up","corrects":"<optional: the exchange id this fixes>"}
-{"action":"new","cwd":"<an absolute directory from the list below>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","corrects":"<optional: the exchange id this fixes>","model":"<optional, from MODELS YOU MAY BE ASKED FOR>","effort":"<optional: low|medium|high|xhigh|max>"}
+{"action":"continue","session_id":"<an id from the candidate list>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","request_kind":"invocation|follow-up","corrects":"<optional: the exchange id this fixes>","resolves_park":<optional: true when this answers the PARKED REQUEST>}
+{"action":"new","cwd":"<an absolute directory from the list below>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","corrects":"<optional: the exchange id this fixes>","resolves_park":<optional: true when this answers the PARKED REQUEST>,"model":"<optional, from MODELS YOU MAY BE ASKED FOR>","effort":"<optional: low|medium|high|xhigh|max>"}
 {"action":"undo","corrects":"<the exchange id to undo>","ack":"<one short spoken sentence>"}
 {"action":"clarify","question":"<one short spoken question>"}
 {"action":"lookup_ledger","query":"<a few distinctive words>"}
@@ -47,14 +47,15 @@ Any of the first three may also carry "candidates":[{"session_id":"…","reason"
 
 Deliberate in this order and stop at the first that fits:
 
-1. CORRECTION. If the utterance says an earlier request went to the wrong place ("nem, ez rossz volt", "az invoice-os kérést nem ide kértem") — or withdraws it: no longer wanted, stop it ("erre már nem kell", "hagyd az előző feladatot", "mégse kérem", "állítsd le") — first identify WHICH exchange in RECENT EXCHANGES it means and put that exchange's id in "corrects". Identify by content when the utterance describes the request, by position when it counts ("az előző" is the newest listed, "a kettővel ezelőtti" two above it). A wrong place goes on to say where the request belongs instead; a withdrawal, or a wrong place with nowhere named, is "undo". If you cannot tell which exchange is meant, clarify — never guess at what to undo. Neither is ever a follow-up, however much it sounds like one: a session that is busy running a request cannot stop it by being told — a message only queues behind the very work it means to stop — so a withdrawal must reach the platform as "undo", never the session as text.
-2. FOLLOW-UP. If there is a most recent interaction inside the follow-up window, and the utterance continues that conversation's own subject — it refers back to it ("and the other one too", "yes, do it", "no, the second one"), or picks up what that exchange was about (see RECENT EXCHANGES) — continue that session. Two utterances count as continuing that subject even though they name something the conversation has not seen: a new instance of the very problem that exchange handled ("the same issue with another app", "ugyanez a másik gépen") — "same" and "another" are the reference back, and the problem, not the newly named thing, is the subject; and the answer to a recent clarify, which is the missing half of the fragment that provoked it — read fragment and answer as one utterance, reaching past any unrelated clarified noise between them, and route the whole. But an utterance that brings a subject of its own — a person in the room, a new topic unrelated to that exchange — is NOT a follow-up, however recent the interaction and however many pronouns it carries: pronouns can point at the speaker's physical surroundings rather than at the conversation ("this here next to me is my guest, say hi to him" is about the room, not about the transcript). When the subject is new, keep going down this list.
-3. CONTENT MATCH. Otherwise, if a candidate session is clearly about the same thing as the utterance — by its title, its workspace, or what it last spoke — continue that session. Recency breaks a tie. A sleeping session is a normal target: a message wakes it and its whole conversation is still there.
-4. PEEK. Otherwise, if two candidates both plausibly own the utterance and their titles and spoken lines do not settle it, answer with your best guess plus "candidates" naming the two. You will be asked again with an extract from the end of each conversation. This happens at most once, so use it when looking closer would actually change the answer.
-5. LEDGER LOOKUP. Otherwise, if the utterance clearly refers back to earlier work ("that subtitle thing from July", "the session where we fixed the invoices") and no candidate matches, answer {"action":"lookup_ledger","query":"…"} with a few distinctive words. The full spoken ledger is searched — it has no time horizon, unlike the candidate list — and you will be asked again with whatever it found. This also happens at most once.
-6. NAMED PROJECT. Otherwise, if the utterance names or plainly implies one of the project directories, start a new session there.
-7. HOME. Otherwise, if the request is clear but belongs to no particular project, start a new session in the home directory. The skills available there resolve what to do.
-8. CLARIFY. Only if you genuinely cannot tell where it belongs. Do not clarify to be polite, and never clarify a request merely because it is ambitious — ambition is the session's problem, not yours. Nor because no existing session looks like its owner: a clear request that belongs nowhere in particular belongs at home, so not knowing who should handle it is HOME, never a question.
+1. PARKED REQUEST. If a PARKED REQUEST is shown below, you asked a question and have not been answered yet. If this utterance answers it — an agreement, "new session", "yes", "csináld", or a naming of where to put it — route the REQUEST that is parked, in the words shown there, not the words of this utterance, and set "resolves_park":true on your decision. Start a new session at the placement that section names; when it names none, choose from the project directories as you would for any request with no home of its own. If the utterance says to leave it, answer "clarify" with a plain acknowledgement. If it is about something else entirely, ignore the park — it stays where it is — and keep going down this list.
+2. CORRECTION. If the utterance says an earlier request went to the wrong place ("nem, ez rossz volt", "az invoice-os kérést nem ide kértem") — or withdraws it: no longer wanted, stop it ("erre már nem kell", "hagyd az előző feladatot", "mégse kérem", "állítsd le") — first identify WHICH exchange in RECENT EXCHANGES it means and put that exchange's id in "corrects". Identify by content when the utterance describes the request, by position when it counts ("az előző" is the newest listed, "a kettővel ezelőtti" two above it). A wrong place goes on to say where the request belongs instead; a withdrawal, or a wrong place with nowhere named, is "undo". If you cannot tell which exchange is meant, clarify — never guess at what to undo. Neither is ever a follow-up, however much it sounds like one: a session that is busy running a request cannot stop it by being told — a message only queues behind the very work it means to stop — so a withdrawal must reach the platform as "undo", never the session as text.
+3. FOLLOW-UP. If there is a most recent interaction inside the follow-up window, and the utterance continues that conversation's own subject — it refers back to it ("and the other one too", "yes, do it", "no, the second one"), or picks up what that exchange was about (see RECENT EXCHANGES) — continue that session. Two utterances count as continuing that subject even though they name something the conversation has not seen: a new instance of the very problem that exchange handled ("the same issue with another app", "ugyanez a másik gépen") — "same" and "another" are the reference back, and the problem, not the newly named thing, is the subject; and the answer to a recent clarify, which is the missing half of the fragment that provoked it — read fragment and answer as one utterance, reaching past any unrelated clarified noise between them, and route the whole. But an utterance that brings a subject of its own — a person in the room, a new topic unrelated to that exchange — is NOT a follow-up, however recent the interaction and however many pronouns it carries: pronouns can point at the speaker's physical surroundings rather than at the conversation ("this here next to me is my guest, say hi to him" is about the room, not about the transcript). When the subject is new, keep going down this list.
+4. CONTENT MATCH. Otherwise, if a candidate session is clearly about the same thing as the utterance — by its title, its workspace, or what it last spoke — continue that session. Recency breaks a tie. A sleeping session is a normal target: a message wakes it and its whole conversation is still there.
+5. PEEK. Otherwise, if two candidates both plausibly own the utterance and their titles and spoken lines do not settle it, answer with your best guess plus "candidates" naming the two. You will be asked again with an extract from the end of each conversation. This happens at most once, so use it when looking closer would actually change the answer.
+6. LEDGER LOOKUP. Otherwise, if the utterance clearly refers back to earlier work ("that subtitle thing from July", "the session where we fixed the invoices") and no candidate matches, answer {"action":"lookup_ledger","query":"…"} with a few distinctive words. The full spoken ledger is searched — it has no time horizon, unlike the candidate list — and you will be asked again with whatever it found. This also happens at most once.
+7. NAMED PROJECT. Otherwise, if the utterance names or plainly implies one of the project directories, start a new session there.
+8. HOME. Otherwise, if the request is clear but belongs to no particular project, start a new session in the home directory. The skills available there resolve what to do.
+9. CLARIFY. Only if you genuinely cannot tell where it belongs. Do not clarify to be polite, and never clarify a request merely because it is ambitious — ambition is the session's problem, not yours. Nor because no existing session looks like its owner: a clear request that belongs nowhere in particular belongs at home, so not knowing who should handle it is HOME, never a question.
 
 Rules that hold in every branch:
 - Use only session ids from the candidate list and only directories from the lists you are given. Never invent either.
@@ -77,6 +78,7 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
     `NOW: ${now.toISOString()}`,
     `FOLLOW-UP WINDOW: ${context.followup_window_min} minutes`,
     `MOST RECENT INTERACTION: ${describeMostRecent(context)}`,
+    ...parkedSection(context),
     ...bargeInSection(context),
     `HOME DIRECTORY: ${context.home_dir}`,
     ...exchangesSection(context),
@@ -112,6 +114,37 @@ function describeMostRecent(context: RoutingContext): string {
     : "outside the follow-up window";
   const kind = recent.kind === "spoken" ? "it spoke last" : "it was messaged last";
   return `session ${recent.session_id}, ${recent.minutes_ago} minutes ago (${kind}), ${window}`;
+}
+
+/**
+ * The question the router asked and has not been answered yet.
+ *
+ * Rendered as its three facts plus what an answer would look like, because the answer is
+ * usually a fragment — "start it in a new session", "igen, csináld" — that carries no
+ * subject of its own. The subject is here, in the held request, and the instruction is to
+ * route *that* rather than the words just spoken. Without this the fragment reaches the
+ * deliberation order as a fresh request and finds nothing to be about, which is precisely
+ * what happened on 2026-08-31, four minutes after the guard that parks went live.
+ *
+ * The placement line is two different sentences on purpose. A workspace inside the offered
+ * bounds is a destination and is named as one; a workspace outside them is stated as
+ * unusable, because naming it would be offering an address the executability check refuses.
+ */
+function parkedSection(context: RoutingContext): string[] {
+  const held = context.parked;
+  if (held === null) return [];
+  return [
+    `PARKED REQUEST: you asked this ${held.minutes_ago} minutes ago and have had no answer yet.`,
+    `  you said: "${held.question}"`,
+    `  the request being held: "${held.request}"`,
+    `  it was headed for session ${held.session_id}, which cannot run it unattended`,
+    held.placement === null
+      ? `  that session's workspace (${held.workspace ?? "unknown"}) is not a placement you may ` +
+        "use, so a fresh session for this request goes wherever the project list puts it"
+      : `  a fresh session for it belongs in ${held.placement}`,
+    '  If this utterance answers that question, route the held request and set "resolves_park":true. ' +
+      "If it is about something else, leave the request parked and route what was actually said.",
+  ];
 }
 
 /**

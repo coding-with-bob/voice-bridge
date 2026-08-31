@@ -122,7 +122,22 @@ function describeDecision(entry: DecisionLogEntry): string {
       ? `${entry.decision.cwd}${entry.target_session_id === null ? "" : ` (${entry.target_session_id})`}`
       : (entry.target_session_id ?? "");
 
+  // What the model answered, when something replaced it before the dispatch, and which
+  // mechanism did. A park's line otherwise reads as a bare clarify, hiding both.
+  const rewrite =
+    entry.decision_as_routed === undefined
+      ? null
+      : [
+          `routed as ${entry.decision_as_routed.action}`,
+          ...(entry.permission_guard === undefined
+            ? []
+            : [`permission: ${entry.permission_guard.outcome}`]),
+          ...(entry.saturation === undefined ? [] : [`saturation: ${entry.saturation.outcome}`]),
+        ].join(", ");
+
   const flags = [
+    rewrite,
+    entry.resolves_park === undefined ? null : "answers the park",
     entry.fallback ? `fallback: ${entry.fallback_reason ?? "unspecified"}` : null,
     entry.peeked ? "peeked" : null,
     entry.reachback ? `reachback${entry.reachback_reason === undefined ? "" : `: ${entry.reachback_reason}`}` : null,

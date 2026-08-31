@@ -180,6 +180,37 @@ describe("renderLogEvent", () => {
     expect(line).toContain('reachback: surfaced by ledger lookup "subtitle"');
   });
 
+  test("a rewritten decision says what the model actually routed, and what rewrote it", () => {
+    const line = render({
+      kind: "decision",
+      ts: decision().ts,
+      entry: decision({
+        decision: { action: "clarify", question: "That one waits for approvals." },
+        decision_as_routed: {
+          action: "continue",
+          session_id: "s1",
+          request: "run the inbox triage",
+          ack: "a",
+          request_kind: "invocation",
+        },
+        permission_guard: { session_id: "s1", outcome: "parked" },
+        target_session_id: null,
+        executed: false,
+      }),
+    });
+    expect(line).toContain("routed as continue");
+    expect(line).toContain("permission: parked");
+  });
+
+  test("answering a parked request is shown, so the pair can be read as one exchange", () => {
+    const line = render({
+      kind: "decision",
+      ts: decision().ts,
+      entry: decision({ resolves_park: "2026-08-15T09:57:00.000Z" }),
+    });
+    expect(line).toContain("answers the park");
+  });
+
   test("a fallback says why", () => {
     const line = render({
       kind: "decision",

@@ -34,6 +34,21 @@ const candidates = z.array(CandidateSchema).optional();
 const corrects = z.string().min(1).optional();
 
 /**
+ * This decision is the answer to the question a parked request is still waiting on.
+ *
+ * A park reached no session, so it has no exchange id and `corrects` cannot name it — the
+ * same reason a clarify carries none. The flag says only "the utterance I just routed was
+ * the answer to that question"; which park it means is never ambiguous, because exactly one
+ * is ever offered. The router writes the park's own timestamp into the log from that.
+ *
+ * Deliberately the model's call rather than an inference from "something was dispatched":
+ * a park is an open question, not a bias, and an unrelated request spoken inside the window
+ * must leave it standing. Getting it wrong in the other direction costs nothing — the park
+ * expires with the follow-up window either way.
+ */
+const resolvesPark = z.boolean().optional();
+
+/**
  * Whether this request starts the work over or carries the thread on.
  *
  * It only ever matters when the target is already saturated, and there it decides
@@ -58,6 +73,7 @@ export const ContinueDecisionSchema = z.object({
   /** Starts the work over, or carries the thread on. Read only when the target is full. */
   request_kind: RequestKindSchema.optional(),
   corrects,
+  resolves_park: resolvesPark,
   candidates,
 });
 
@@ -84,6 +100,7 @@ export const NewDecisionSchema = z.object({
   model: z.string().min(1).optional(),
   effort: EffortSchema.optional(),
   corrects,
+  resolves_park: resolvesPark,
   candidates,
 });
 
@@ -242,6 +259,17 @@ export const DecisionLogEntrySchema = z.object({
   context_digest: z.string(),
   /** The decision that was acted on (post-fallback), or null if nothing parseable came back. */
   decision: RouterDecisionSchema.nullable(),
+  /**
+   * What the model actually answered, when something rewrote it before the dispatch — the
+   * permission guard, the saturation ladder, or a failed delivery falling back.
+   *
+   * Present only on the entries where the two differ, so a grep for this field finds exactly
+   * the interventions. It is not tidiness: `decision` alone cannot answer "why did this
+   * park rather than divert", because a park's entry says `clarify` and has lost the
+   * `request_kind` the branch turned on. That question was asked of a live log on
+   * 2026-08-31 and could only be answered by re-querying the pool for a workspace.
+   */
+  decision_as_routed: RouterDecisionSchema.optional(),
   latency_ms: z.number().nonnegative(),
   model: z.string(),
   /**
@@ -303,6 +331,13 @@ export const DecisionLogEntrySchema = z.object({
    * dispatch: a bypass-born target changes nothing and records nothing.
    */
   permission_guard: PermissionGuardSchema.optional(),
+  /**
+   * The timestamp of the parked request this decision answered — the park's own log entry.
+   * Written when the model set `resolves_park` and a park was actually standing; the
+   * derivation reads it back to stop offering that park, which is why it is an address
+   * rather than a bare boolean.
+   */
+  resolves_park: z.string().min(1).optional(),
   /** `continue` to a session inactive beyond the candidate window. */
   reachback: z.boolean(),
   /** Why that session: the model's own reason, or the ledger query that surfaced it. */

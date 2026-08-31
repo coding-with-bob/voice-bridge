@@ -39,6 +39,7 @@ function context(candidates: CandidateSession[]): RoutingContext {
     peeks: [],
     recent_exchanges: [],
     most_recent: null,
+    parked: null,
     interruption: null,
     projects_root: PROJECTS,
     project_dirs: ["inbox"],

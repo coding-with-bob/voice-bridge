@@ -23,6 +23,7 @@ const context = (overrides: Partial<RoutingContext> = {}): RoutingContext => ({
     within_followup_window: true,
   },
   interruption: null,
+  parked: null,
   ledger_matches: [],
   ledger_miss: null,
   peeks: [],
@@ -46,6 +47,7 @@ describe("SYSTEM_PROMPT — the discipline is stated, not implied", () => {
 
   test("fixes the deliberation order", () => {
     const order = [
+      "PARKED REQUEST",
       "CORRECTION",
       "FOLLOW-UP",
       "CONTENT MATCH",
@@ -416,6 +418,60 @@ describe("the barge-in bias", () => {
 
   test("no barge-in, no section — the ordinary utterance sees nothing about it", () => {
     expect(buildUserPrompt(context(), "x", NOW)).not.toContain("BARGE-IN");
+  });
+});
+
+describe("the parked request the guard is still holding", () => {
+  const park = (overrides: Partial<NonNullable<RoutingContext["parked"]>> = {}) => ({
+    ts: "2026-08-15T11:57:00.000Z",
+    minutes_ago: 3,
+    request: "Run the inbox triage, only the email rules and the daily brief",
+    session_id: "s1",
+    workspace: "/Users/sam/dev/craft",
+    placement: "/Users/sam/dev/craft",
+    question: "That one waits for approvals; say new session, or take it at the computer.",
+    ...overrides,
+  });
+
+  test("shows the question, the held request and where it was headed", () => {
+    const prompt = buildUserPrompt(context({ parked: park() }), "start it in a new session", NOW);
+    expect(prompt).toContain("PARKED REQUEST");
+    expect(prompt).toContain("Run the inbox triage, only the email rules and the daily brief");
+    expect(prompt).toContain("That one waits for approvals");
+    expect(prompt).toContain("s1");
+    expect(prompt).toContain("3 minutes ago");
+  });
+
+  test("names the placement a fresh session may use when there is one", () => {
+    const prompt = buildUserPrompt(context({ parked: park() }), "x", NOW);
+    expect(prompt).toContain("/Users/sam/dev/craft");
+  });
+
+  /**
+   * The live shape of the park this section exists for: a UI-born session in the OS home,
+   * which the guard may not divert into. Naming that directory as the destination would be
+   * offering an address the executability check refuses — the one mistake this module
+   * avoids everywhere else.
+   */
+  test("an unusable workspace is stated as unusable, not offered as a destination", () => {
+    const prompt = buildUserPrompt(
+      context({ parked: park({ workspace: "/Users/sam", placement: null }) }),
+      "x",
+      NOW,
+    );
+    expect(prompt).toContain("/Users/sam");
+    expect(prompt).toContain("not a placement you may use");
+  });
+
+  test("says what an answer looks like and what to set on it", () => {
+    const prompt = buildUserPrompt(context({ parked: park() }), "x", NOW);
+    expect(prompt).toContain('"resolves_park":true');
+    // And that an unrelated utterance leaves it standing, rather than consuming it.
+    expect(prompt.toLowerCase()).toContain("something else");
+  });
+
+  test("no park, no section — the ordinary utterance sees nothing about it", () => {
+    expect(buildUserPrompt(context(), "x", NOW)).not.toContain("PARKED REQUEST");
   });
 });
 

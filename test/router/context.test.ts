@@ -3,6 +3,7 @@ import { buildContext, type ContextInput } from "../../src/router/context.ts";
 import type { PoolSession } from "../../src/omnigent/parse.ts";
 import type { SpokenLogEntry } from "../../src/contracts/spoken-log.ts";
 import type { InterruptionRecord } from "../../src/contracts/playback.ts";
+import type { DecisionLogEntry } from "../../src/contracts/decision.ts";
 
 const NOW = new Date("2026-08-15T12:00:00.000Z");
 const minutesAgo = (minutes: number) => Math.floor(NOW.getTime() / 1000) - minutes * 60;
@@ -265,6 +266,138 @@ describe("the barge-in bias is only offered while it is fresh", () => {
   });
 });
 
+describe("a parked request stays offered until it is answered or goes stale", () => {
+  const parked = (
+    minutes: number,
+    overrides: Partial<DecisionLogEntry> = {},
+  ): DecisionLogEntry => ({
+    ts: new Date(NOW.getTime() - minutes * 60_000).toISOString(),
+    utterance: "run the inbox triage, only the rules and the daily brief",
+    context_digest: "d",
+    decision: { action: "clarify", question: "That one waits for approvals; say new session." },
+    decision_as_routed: {
+      action: "continue",
+      session_id: "s1",
+      request: "Run the inbox triage, only the rules and the daily brief",
+      ack: "Sent to the inbox session.",
+      request_kind: "invocation",
+    },
+    permission_guard: { session_id: "s1", outcome: "parked" },
+    latency_ms: 900,
+    model: "claude-opus-5",
+    target_session_id: null,
+    executed: false,
+    reachback: false,
+    peeked: false,
+    fallback: false,
+    ...overrides,
+  });
+
+  const dispatched = (minutes: number, overrides: Partial<DecisionLogEntry> = {}) =>
+    ({
+      ...parked(minutes),
+      decision: { action: "new", cwd: "/Users/sam/dev/website", request: "r", ack: "a" },
+      decision_as_routed: undefined,
+      permission_guard: undefined,
+      target_session_id: "fresh",
+      executed: true,
+      ...overrides,
+    }) as DecisionLogEntry;
+
+  test("offers what was parked, where it was headed, and what was said about it", () => {
+    const context = buildContext(
+      input({ sessions: [session({ id: "s1" })], decisions: [parked(2)] }),
+    );
+    expect(context.parked).toMatchObject({
+      minutes_ago: 2,
+      session_id: "s1",
+      request: "Run the inbox triage, only the rules and the daily brief",
+      question: "That one waits for approvals; say new session.",
+    });
+  });
+
+  test("a park older than the follow-up window has gone stale and is not offered", () => {
+    const context = buildContext(
+      input({ sessions: [session({ id: "s1" })], decisions: [parked(45)] }),
+    );
+    expect(context.parked).toBeNull();
+  });
+
+  test("a park a later decision answered is not offered again", () => {
+    const park = parked(5);
+    const context = buildContext(
+      input({
+        sessions: [session({ id: "s1" })],
+        decisions: [park, dispatched(4, { resolves_park: park.ts })],
+      }),
+    );
+    expect(context.parked).toBeNull();
+  });
+
+  test("an unrelated dispatch inside the window leaves it standing — a park is a question, not a bias", () => {
+    const context = buildContext(
+      input({ sessions: [session({ id: "s1" })], decisions: [parked(5), dispatched(4)] }),
+    );
+    expect(context.parked).not.toBeNull();
+  });
+
+  test("the newest standing park is the one offered", () => {
+    const context = buildContext(
+      input({
+        sessions: [session({ id: "s1" })],
+        decisions: [
+          parked(10, { utterance: "older" }),
+          parked(2, {
+            decision_as_routed: {
+              action: "continue",
+              session_id: "s1",
+              request: "the newer one",
+              ack: "a",
+            },
+          }),
+        ],
+      }),
+    );
+    expect(context.parked?.request).toBe("the newer one");
+  });
+
+  test("a park whose target has left the pool is not offered — there is nothing to be kept away from", () => {
+    expect(buildContext(input({ sessions: [], decisions: [parked(2)] })).parked).toBeNull();
+  });
+
+  test("the workspace becomes a placement only when it is one the router may actually use", () => {
+    const offered = buildContext(
+      input({
+        sessions: [session({ id: "s1", workspace: "/Users/sam/dev/website" })],
+        decisions: [parked(2)],
+      }),
+    );
+    expect(offered.parked?.placement).toBe("/Users/sam/dev/website");
+
+    // The live shape of the 2026-08-31 park: a UI-born session sitting in the OS home,
+    // which is neither a project directory nor bob's own home.
+    const unofferable = buildContext(
+      input({ sessions: [session({ id: "s1", workspace: "/Users/sam" })], decisions: [parked(2)] }),
+    );
+    expect(unofferable.parked?.placement).toBeNull();
+    expect(unofferable.parked?.workspace).toBe("/Users/sam");
+  });
+
+  test("falls back to the raw utterance when the entry predates decision_as_routed", () => {
+    const context = buildContext(
+      input({
+        sessions: [session({ id: "s1" })],
+        decisions: [parked(2, { decision_as_routed: undefined })],
+      }),
+    );
+    expect(context.parked?.request).toBe("run the inbox triage, only the rules and the daily brief");
+  });
+
+  test("no park, no offer", () => {
+    expect(buildContext(input({ sessions: [session({ id: "s1" })] })).parked).toBeNull();
+  });
+});
+
 describe("digest", () => {
   test("summarises what the model was shown, for the decision log", () => {
     const context = buildContext(
@@ -276,6 +409,31 @@ describe("digest", () => {
     expect(context.digest).toContain("2 candidates");
     expect(context.digest).toContain("s1");
     expect(context.digest).toContain("4m ago");
+  });
+
+  test("names a standing park, so a forensic read sees the question was open", () => {
+    const context = buildContext(
+      input({
+        sessions: [session({ id: "s1" })],
+        decisions: [
+          {
+            ts: new Date(NOW.getTime() - 3 * 60_000).toISOString(),
+            utterance: "u",
+            context_digest: "d",
+            decision: { action: "clarify", question: "q" },
+            permission_guard: { session_id: "s1", outcome: "parked" },
+            latency_ms: 1,
+            model: "m",
+            target_session_id: null,
+            executed: false,
+            reachback: false,
+            peeked: false,
+            fallback: false,
+          },
+        ],
+      }),
+    );
+    expect(context.digest).toContain("park standing");
   });
 
   test("says so plainly when the pool is empty", () => {

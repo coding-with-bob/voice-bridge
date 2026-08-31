@@ -18,6 +18,7 @@ import type { DecisionLogEntry } from "../contracts/decision.ts";
 import type { InterruptionRecord } from "../contracts/playback.ts";
 import { buildExchanges, type Exchange } from "./exchanges.ts";
 import type { DispatchEvent } from "./decision-log.ts";
+import { isOfferedPlacement } from "./execute.ts";
 
 /** How many spoken lines per session the model sees. Enough to recognise, short enough to scan. */
 const SPOKEN_TAIL_LINES = 2;
@@ -55,6 +56,40 @@ export interface PeekExtract {
   turns: Array<{ role: string; text: string }>;
 }
 
+/**
+ * A request the permission guard held back, still waiting for the person to say what to do
+ * with it.
+ *
+ * The guard's park is a spoken question — "ask for a new session, or take it at the
+ * computer" — and until 2026-08-31 that was the whole of it: the next utterance arrived at
+ * a router that knew the session, the workspace and the cleaned request, and had thrown all
+ * three away. The answer ("start it in a new session") then carried no subject of its own,
+ * so it routed as a fresh request and found nothing. This is those three facts, kept.
+ *
+ * Derived like everything else here, from the decision log at read time. Nothing is stored,
+ * so nothing can drift, and a park cannot outlive the log line that recorded it.
+ */
+export interface ParkedRequest {
+  /** The park's own decision-log timestamp — what a resolution names. */
+  ts: string;
+  minutes_ago: number;
+  /** The request as the target would have received it, or the raw utterance for older logs. */
+  request: string;
+  /** The session it was headed for, and where it would still be answered at the computer. */
+  session_id: string;
+  /** That session's workspace, as the pool reports it — shown whether usable or not. */
+  workspace: string | null;
+  /**
+   * Where a fresh session for this request may be born: the workspace when it is inside the
+   * offered placements, null when it is not. Not a rare null — the park that motivated all
+   * this sat in the OS home, which is neither a project directory nor bob's own home, and
+   * that is exactly why the guard could not divert it in the first place.
+   */
+  placement: string | null;
+  /** What was said out loud when it parked: the question this is waiting on. */
+  question: string;
+}
+
 export interface RecentInteraction {
   session_id: string;
   kind: "spoken" | "dispatch";
@@ -77,6 +112,12 @@ export interface RoutingContext {
   /** The dialogue so far, derived from the two event logs — never stored anywhere. */
   recent_exchanges: Exchange[];
   most_recent: RecentInteraction | null;
+  /**
+   * The request the permission guard is still holding, if any. Unlike the barge-in below it
+   * survives intervening dispatches: a bias is consumed by the next utterance, but an open
+   * question is not answered by someone changing the subject.
+   */
+  parked: ParkedRequest | null;
   /**
    * The barge-in the *previous* utterance performed, when it is still fresh enough to
    * bias this one (C7). Null in the ordinary case — most utterances interrupt nothing.
@@ -145,6 +186,7 @@ export function buildContext(input: ContextInput): RoutingContext {
   const addressable = new Set(candidates.map((c) => c.id));
   const mostRecent = deriveMostRecent(input, addressable);
   const interruption = freshInterruption(input, addressable);
+  const parked = standingPark(input, candidates);
 
   return {
     candidates,
@@ -157,6 +199,7 @@ export function buildContext(input: ContextInput): RoutingContext {
       now: input.now,
     }),
     most_recent: mostRecent,
+    parked,
     interruption,
     projects_root: input.projectsRoot,
     project_dirs: input.projectDirs,
@@ -165,8 +208,73 @@ export function buildContext(input: ContextInput): RoutingContext {
     session_model: input.sessionModel,
     followup_window_min: input.followupWindowMin,
     candidate_window_days: input.candidateWindowDays,
-    digest: describeDigest(candidates, mostRecent, interruption),
+    digest: describeDigest(candidates, mostRecent, interruption, parked),
   };
+}
+
+/**
+ * The park still waiting for an answer, or null.
+ *
+ * Three ways one stops being offered, each for its own reason. It goes stale — the
+ * follow-up window, the same horizon every other "is this still the same conversation"
+ * judgment uses. It was answered — a later decision named its timestamp in `resolves_park`,
+ * which is the model's own statement that the utterance it routed was the reply. Or its
+ * target has left the pool, in which case there is no longer a session being kept away from
+ * the request, and the whole warning has nothing to be about.
+ *
+ * What is deliberately *not* here: consumption by the next dispatch. The barge-in works
+ * that way because it is a bias, and a bias that outlived one utterance would haunt the
+ * next. A park is an open question, and someone answering a different question in between
+ * does not close it.
+ */
+function standingPark(input: ContextInput, candidates: CandidateSession[]): ParkedRequest | null {
+  const decisions = input.decisions ?? [];
+  const resolved = new Set(
+    decisions.map((entry) => entry.resolves_park).filter((ts): ts is string => ts !== undefined),
+  );
+
+  for (let index = decisions.length - 1; index >= 0; index -= 1) {
+    const entry = decisions[index]!;
+    if (entry.permission_guard?.outcome !== "parked") continue;
+    if (resolved.has(entry.ts)) continue;
+
+    const at = Date.parse(entry.ts);
+    if (!Number.isFinite(at)) continue;
+    const minutesAgo = (input.now.getTime() - at) / 60_000;
+    if (minutesAgo < 0 || minutesAgo > input.followupWindowMin) return null;
+
+    const sessionId = entry.permission_guard.session_id;
+    const target = candidates.find((candidate) => candidate.id === sessionId);
+    if (target === undefined) return null;
+
+    // The cleaned request when the log has it, the raw utterance when it does not. Older
+    // lines predate `decision_as_routed`, and the utterance is the same request with the
+    // dictation noise still in — worse to route on, far better than nothing.
+    const routed = entry.decision_as_routed;
+    const request =
+      routed !== undefined && (routed.action === "continue" || routed.action === "new")
+        ? routed.request
+        : entry.utterance;
+    const workspace = target.workspace;
+
+    return {
+      ts: entry.ts,
+      minutes_ago: Math.max(0, Math.floor(minutesAgo)),
+      request,
+      session_id: sessionId,
+      workspace,
+      placement:
+        workspace !== null &&
+        isOfferedPlacement(workspace, {
+          projectsRoot: input.projectsRoot,
+          homeDir: input.homeDir,
+        })
+          ? workspace
+          : null,
+      question: entry.decision?.action === "clarify" ? entry.decision.question : "",
+    };
+  }
+  return null;
 }
 
 /**
@@ -244,6 +352,7 @@ function describeDigest(
   candidates: CandidateSession[],
   mostRecent: RecentInteraction | null,
   interruption: InterruptionRecord | null,
+  parked: ParkedRequest | null,
 ): string {
   const recent =
     mostRecent === null
@@ -251,7 +360,8 @@ function describeDigest(
       : `most recent ${mostRecent.session_id} ${mostRecent.minutes_ago}m ago (${mostRecent.kind}` +
         `${mostRecent.within_followup_window ? ", in window" : ", out of window"})`;
   const cut = interruption === null ? "" : `; barge-in on ${interruption.session_id}`;
-  return `${candidates.length} candidates; ${recent}${cut}`;
+  const held = parked === null ? "" : `; park standing on ${parked.session_id}`;
+  return `${candidates.length} candidates; ${recent}${cut}${held}`;
 }
 
 /** Every session the model may legitimately address: the window plus any reach-back matches. */

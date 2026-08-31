@@ -144,6 +144,27 @@ describe("C5 router decision — discriminated union", () => {
   });
 });
 
+describe("answering a parked request", () => {
+  test("a continue or a new may declare that it resolves the standing park", () => {
+    for (const decision of [
+      { action: "continue", session_id: "s1", request: "r", ack: "a", resolves_park: true },
+      { action: "new", cwd: "/Users/sam/dev/gmail", request: "r", ack: "a", resolves_park: true },
+    ]) {
+      expect(RouterDecisionSchema.parse(decision)).toMatchObject({ resolves_park: true });
+    }
+  });
+
+  test("the flag is optional — almost no decision answers a park", () => {
+    const parsed = RouterDecisionSchema.parse({
+      action: "new",
+      cwd: "/Users/sam/dev/gmail",
+      request: "r",
+      ack: "a",
+    });
+    expect("resolves_park" in parsed && parsed.resolves_park).toBeFalsy();
+  });
+});
+
 describe("parseRouterDecision", () => {
   test("returns ok for a valid decision", () => {
     const result = parseRouterDecision({ action: "clarify", question: "Which?" });
@@ -198,6 +219,34 @@ describe("C5 decision log entry", () => {
       const { [key]: _dropped, ...rest } = entry;
       expect(() => DecisionLogEntrySchema.parse(rest)).toThrow();
     }
+  });
+
+  test("records what the model routed when a guard rewrote it before the dispatch", () => {
+    const rewritten = {
+      ...entry,
+      decision: { action: "clarify", question: "That one waits for approvals." },
+      decision_as_routed: {
+        action: "continue",
+        session_id: "sess-1",
+        request: "run the inbox triage",
+        ack: "Sent to the inbox session.",
+        request_kind: "invocation",
+      },
+      permission_guard: { session_id: "sess-1", outcome: "parked" },
+      target_session_id: null,
+      executed: false,
+    };
+    expect(DecisionLogEntrySchema.parse(rewritten).decision_as_routed).toMatchObject({
+      action: "continue",
+      request_kind: "invocation",
+    });
+  });
+
+  test("names the park it resolved by that park's own timestamp", () => {
+    const resolving = { ...entry, resolves_park: "2026-08-15T09:58:00.000Z" };
+    expect(DecisionLogEntrySchema.parse(resolving).resolves_park).toBe(
+      "2026-08-15T09:58:00.000Z",
+    );
   });
 
   test("a continue may classify itself as a fresh invocation or a follow-up", () => {
