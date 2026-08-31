@@ -58,6 +58,10 @@ omnigent host                    # the host daemon that launches terminals local
 Start terminal work with `omnigent claude` rather than `claude` when you want that session to
 join the pool — voice reach-back can only see sessions the pool knows about.
 
+Where you start the pool from is not cosmetic: every session inherits that working directory,
+and a session born from the web UI takes its workspace from it. [Section 9](#9-optional-starting-the-pool-at-login-from-the-state-home)
+makes it the state home at every login.
+
 ### 2. The code
 
 ```bash
@@ -261,6 +265,33 @@ harness:
 The host daemon reads this at startup, so `omnigent host stop` + `omnigent host --background`
 after changing it — and start it with `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL` unset, so
 there is no borrowed credential in it to go stale in the first place.
+
+### 9. Optional: starting the pool at login, from the state home
+
+Started by hand, the host daemon inherits two things from whatever terminal happened to launch
+it, and passes both to every session it ever spawns: its `PATH` and its working directory. The
+working directory is the one that shows up in behaviour — a session started from the **web UI**
+takes its workspace from there, and the OS home is a poor place for one to be born:
+
+- it is not an [offered placement](#a-session-that-stops-to-ask-is-not-a-place-to-send-a-spoken-request),
+  so a spoken request that reaches such a session is parked rather than diverted to a fresh one;
+- it holds no `CLAUDE.md`, so the session never learns the C6 speak-on-finish convention and
+  answers a spoken request silently.
+
+`~/bob` is neither: it is the home placement itself, and its `CLAUDE.md` is the convention file
+`bob init` wrote. [`omnigent/com.felho.omnigent.plist`](omnigent/com.felho.omnigent.plist) starts
+the pool there at every login. Adjust the paths to your own home and install it with:
+
+```bash
+cp omnigent/com.felho.omnigent.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.felho.omnigent.plist
+```
+
+It runs `omnigent start` through a **login shell** rather than as a bare argv, because launchd's
+own `PATH` contains neither `claude` nor `llmp` nor `tmux`, and a `PATH` baked into the plist as a
+literal would rot on the next version-manager change. `RunAtLoad` without `KeepAlive` is likewise
+deliberate: `omnigent start` returns as soon as the daemon it started has detached, and under
+`KeepAlive` launchd would read that normal exit as a crash and relaunch it forever.
 
 ---
 

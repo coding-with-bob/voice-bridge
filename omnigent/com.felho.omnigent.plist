@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.felho.omnigent</string>
+
+  <!-- Started through a LOGIN SHELL on purpose, not as a bare argv.
+
+       Two things are inherited from this process by every session Omnigent
+       ever spawns, and both are wrong under a bare launchd exec:
+
+       PATH. The runner zygote forks sessions out of the host daemon, so the
+       daemon's PATH is the PATH `claude`, `llmp`, `tmux` and `bobsay` resolve
+       against. launchd's default is /usr/bin:/bin:/usr/sbin:/sbin — which
+       holds none of them, and in particular not ~/.local/shims, the first of
+       the two claude->llmp shim slots. Baking the current PATH in as a literal
+       would be worse than deriving it: it contains an fnm multishell path tied
+       to one dead shell pid, and it would silently rot on the next fnm change.
+       `zsh -lc` reads the same zshenv/zprofile a real terminal does.
+
+       CWD. A session started from the web UI takes its workspace from this
+       process's working directory, and ~/bob is the one placement that makes
+       such a session usable by the voice bridge: it is an offered placement
+       (home_dir), so the permission guard can divert an invocation into a
+       fresh bypass session there instead of parking it; and ~/bob/CLAUDE.md
+       carries the C6 speak-on-finish convention, which a session born in the
+       OS home has no way to learn. Set twice — WorkingDirectory below and an
+       explicit cd here — because a login shell may cd on its own. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>-lc</string>
+    <string>cd "$HOME/bob" &amp;&amp; exec omnigent start --non-interactive</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/felho/bob</string>
+
+  <!-- RunAtLoad without KeepAlive is deliberate. `omnigent start` is an on
+       switch: it brings up the local server, registers this machine as a host,
+       and RETURNS while the daemon it started keeps running detached. Under
+       KeepAlive launchd would read that normal exit as a crash and relaunch it
+       forever. Omnigent supervises its own daemon; launchd's job here is to
+       start it once per login, from the right directory, with the right PATH.
+       --non-interactive keeps it from ever reaching for a browser login in a
+       context that has no terminal to sign in from. -->
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/Users/felho/Library/Logs/omnigent/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/felho/Library/Logs/omnigent/launchd.err.log</string>
+</dict>
+</plist>
