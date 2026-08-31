@@ -112,6 +112,11 @@ export const BobConfigSchema = z.strictObject({
    * Spoken when a follow-up aimed at such a session was not sent at all. It replaces the
    * ack: nothing was dispatched, and saying so — with what can be done instead — beats an
    * ack over a request that would have parked on a prompt nobody is watching for.
+   *
+   * It names the words that resolve it ("new session") rather than describing the option in
+   * the abstract, because the answer is routed by the next invocation and a phrase spoken
+   * back is the one an answer is most likely to reuse. Until the park became a fact the
+   * router can see, this sentence was an offer nothing could accept.
    */
   permission_parked_text: z.string().min(1),
 })
@@ -151,6 +156,6 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   permission_diverted_text:
     "That session would stop to wait for approvals, so I started a new session instead.",
   permission_parked_text:
-    "That session would stop to wait for approvals, so I did not send your request. " +
-    "Ask for a new session, or take it at the computer.",
+    "That session would stop to wait for approvals, so I have held your request. " +
+    "Say \"new session\" and I will run it fresh, or take it at the computer.",
 };

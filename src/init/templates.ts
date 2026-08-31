@@ -269,7 +269,9 @@ export const CONFIG_TEMPLATE = `# Hey Bob — configuration (contract C3).
 
 # Spoken when a follow-up aimed at such a session was NOT sent: a follow-up means nothing
 # outside its conversation, so nothing is dispatched and this warning is the whole answer.
-# Default: "That session would stop to wait for approvals, so I did not send your request. Ask for a new session, or take it at the computer."
+# The request is kept: the next utterance is routed knowing what was held and where it was
+# headed, so "new session" alone is enough to release it.
+# Default: "That session would stop to wait for approvals, so I have held your request. Say \"new session\" and I will run it fresh, or take it at the computer."
 # permission_parked_text: "That one waits for approvals; I held your request."
 `;
 
