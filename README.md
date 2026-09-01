@@ -58,9 +58,12 @@ omnigent host                    # the host daemon that launches terminals local
 Start terminal work with `omnigent claude` rather than `claude` when you want that session to
 join the pool — voice reach-back can only see sessions the pool knows about.
 
-Where you start the pool from is not cosmetic: every session inherits that working directory,
-and a session born from the web UI takes its workspace from it. [Section 9](#9-optional-starting-the-pool-at-login-from-the-state-home)
-makes it the state home at every login.
+The shell you start the pool from is not cosmetic: the daemon's `PATH` is what every session it
+spawns resolves its tools against. [Section 9](#9-optional-starting-the-pool-at-login-with-a-path-that-resolves)
+hands that job to launchd, through a login shell.
+
+A session started from the web UI takes its workspace from the UI's own picker, not from the
+daemon — set it there, and check the chip beside the composer before you send.
 
 ### 2. The code
 
@@ -266,21 +269,15 @@ The host daemon reads this at startup, so `omnigent host stop` + `omnigent host 
 after changing it — and start it with `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL` unset, so
 there is no borrowed credential in it to go stale in the first place.
 
-### 9. Optional: starting the pool at login, from the state home
+### 9. Optional: starting the pool at login, with a PATH that resolves
 
-Started by hand, the host daemon inherits two things from whatever terminal happened to launch
-it, and passes both to every session it ever spawns: its `PATH` and its working directory. The
-working directory is the one that shows up in behaviour — a session started from the **web UI**
-takes its workspace from there, and the OS home is a poor place for one to be born:
+Started by hand, the host daemon inherits its `PATH` from whatever terminal happened to launch
+it — and that `PATH` is what `claude`, `llmp`, `tmux` and `bobsay` resolve against inside every
+session it later spawns. Two consequences: the pool is down until you remember to start it, and
+after any change to your shell environment the daemon keeps handing sessions the old one.
 
-- it is not an [offered placement](#a-session-that-stops-to-ask-is-not-a-place-to-send-a-spoken-request),
-  so a spoken request that reaches such a session is parked rather than diverted to a fresh one;
-- it holds no `CLAUDE.md`, so the session never learns the C6 speak-on-finish convention and
-  answers a spoken request silently.
-
-`~/bob` is neither: it is the home placement itself, and its `CLAUDE.md` is the convention file
-`bob init` wrote. [`omnigent/com.felho.omnigent.plist`](omnigent/com.felho.omnigent.plist) starts
-the pool there at every login. Adjust the paths to your own home and install it with:
+[`omnigent/com.felho.omnigent.plist`](omnigent/com.felho.omnigent.plist) fixes both. Adjust the
+paths to your own home and install it with:
 
 ```bash
 cp omnigent/com.felho.omnigent.plist ~/Library/LaunchAgents/
@@ -291,7 +288,26 @@ It runs `omnigent start` through a **login shell** rather than as a bare argv, b
 own `PATH` contains neither `claude` nor `llmp` nor `tmux`, and a `PATH` baked into the plist as a
 literal would rot on the next version-manager change. `RunAtLoad` without `KeepAlive` is likewise
 deliberate: `omnigent start` returns as soon as the daemon it started has detached, and under
-`KeepAlive` launchd would read that normal exit as a crash and relaunch it forever.
+`KeepAlive` launchd would read that normal exit as a crash and relaunch it forever. Which is why
+`launchctl print gui/$UID/com.felho.omnigent` reads `state = not running` while everything is
+healthy — the job is a one-shot starter, and the thing to check is the daemon it left behind
+(`pgrep -f omnigent.host._daemon_entry`, then the pool on `127.0.0.1:6767`).
+
+**What it does not do — measured, after assuming otherwise.** The plist's `WorkingDirectory` does
+*not* decide where a session started from the Omnigent **web UI** is born. That workspace is
+chosen client-side: the UI's picker sends an explicit path, and the host only validates that the
+directory exists (`host/connect.py`, `workspace.is_dir()`). The picker's default is the first
+entry of the browser's `omnigent:recent-workspaces` for that host, and the host's home directory
+when that list is empty — verified 2026-09-02 by driving the UI in a headless browser on a
+throwaway profile, where the empty-recents default came up as the OS home.
+
+This matters because the OS home is a poor birthplace for a session: it is not an
+[offered placement](#a-session-that-stops-to-ask-is-not-a-place-to-send-a-spoken-request), so a
+spoken request reaching it is parked rather than diverted to a fresh session; and it holds no
+`CLAUDE.md`, so the session never learns the C6 speak-on-finish convention and answers silently.
+The fix is in the UI, not here: pick the directory in the picker once — the chip beside the
+composer must show it before you send — and it becomes that browser's remembered default. A
+session's workspace is fixed at birth; `PATCH /v1/sessions/{id}` has no `workspace` field.
 
 ---
 

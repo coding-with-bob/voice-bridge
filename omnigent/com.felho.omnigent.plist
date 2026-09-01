@@ -19,14 +19,15 @@
        to one dead shell pid, and it would silently rot on the next fnm change.
        `zsh -lc` reads the same zshenv/zprofile a real terminal does.
 
-       CWD. A session started from the web UI takes its workspace from this
-       process's working directory, and ~/bob is the one placement that makes
-       such a session usable by the voice bridge: it is an offered placement
-       (home_dir), so the permission guard can divert an invocation into a
-       fresh bypass session there instead of parking it; and ~/bob/CLAUDE.md
-       carries the C6 speak-on-finish convention, which a session born in the
-       OS home has no way to learn. Set twice — WorkingDirectory below and an
-       explicit cd here — because a login shell may cd on its own. -->
+       CWD. The state home is simply a sane place for a long-lived daemon to
+       sit, and nothing more. It does NOT decide where a session started from
+       the Omnigent web UI is born: that workspace is chosen client-side and
+       sent explicitly, and the host only checks the directory exists. This
+       comment claimed otherwise when the file was written, on a single
+       correlation; the UI test on 2026-09-02 falsified it. The UI's default
+       is its own remembered list, falling back to the OS home. Set twice —
+       WorkingDirectory below and an explicit cd here — because a login shell
+       may cd on its own. -->
   <key>ProgramArguments</key>
   <array>
     <string>/bin/zsh</string>
