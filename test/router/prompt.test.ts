@@ -29,7 +29,10 @@ const context = (overrides: Partial<RoutingContext> = {}): RoutingContext => ({
   peeks: [],
   recent_exchanges: [],
   projects_root: "/Users/sam/dev",
-  project_dirs: ["craft", "pipeline"],
+  project_dirs: [
+    { name: "craft", quiet_days: 3 },
+    { name: "pipeline", quiet_days: null },
+  ],
   session_models: ["claude-opus-5", "claude-fable-5"],
   session_model: "claude-opus-5",
   home_dir: "/Users/sam/bob",
@@ -552,5 +555,59 @@ describe("the invocation / follow-up classification", () => {
 
   test("uncertainty resolves to follow-up — the recoverable error", () => {
     expect(SYSTEM_PROMPT).toContain('genuinely unsure, answer "follow-up"');
+  });
+});
+
+describe("staleness is shown as dust on the name, and ownership needs evidence", () => {
+  test("a project quiet for months carries the mark; a fresh or unknown one stays bare", () => {
+    const prompt = buildUserPrompt(
+      context({
+        project_dirs: [
+          { name: "craft", quiet_days: 3 },
+          { name: "gmail", quiet_days: 1900 },
+          { name: "tapes", quiet_days: 200 },
+          { name: "pipeline", quiet_days: null },
+        ],
+      }),
+      "x",
+      NOW,
+    );
+    expect(prompt).toContain("- craft\n");
+    expect(prompt).toContain("- pipeline\n");
+    expect(prompt).toContain("- gmail — quiet for ~5 years");
+    expect(prompt).toContain("- tapes — quiet for ~7 months");
+  });
+
+  test("the mark is explained only when something carries it", () => {
+    const marked = buildUserPrompt(
+      context({ project_dirs: [{ name: "gmail", quiet_days: 400 }] }),
+      "x",
+      NOW,
+    );
+    expect(marked).toContain("quiet for");
+    expect(marked).toContain("no visible activity");
+    const unmarked = buildUserPrompt(context(), "x", NOW);
+    expect(unmarked).not.toContain("no visible activity");
+  });
+
+  test("half a year of quiet is the threshold — a project merely on holiday is not dusty", () => {
+    const prompt = buildUserPrompt(
+      context({ project_dirs: [{ name: "tapes", quiet_days: 179 }] }),
+      "x",
+      NOW,
+    );
+    expect(prompt).toContain("- tapes\n");
+    expect(prompt).not.toContain("tapes — quiet");
+  });
+
+  test("NAMED PROJECT demands ownership evidence and names the cost of resemblance", () => {
+    expect(SYSTEM_PROMPT).toContain("a name is an address, not an owner");
+    expect(SYSTEM_PROMPT).toContain("marked quiet");
+    const step = SYSTEM_PROMPT.slice(
+      SYSTEM_PROMPT.indexOf("NAMED PROJECT"),
+      SYSTEM_PROMPT.indexOf("8. HOME"),
+    );
+    expect(step).toContain("evidence");
+    expect(step).toContain("HOME");
   });
 });

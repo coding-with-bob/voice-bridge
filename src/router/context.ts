@@ -19,6 +19,7 @@ import type { InterruptionRecord } from "../contracts/playback.ts";
 import { buildExchanges, type Exchange } from "./exchanges.ts";
 import type { DispatchEvent } from "./decision-log.ts";
 import { isOfferedPlacement } from "./execute.ts";
+import type { ProjectDir } from "./projects.ts";
 
 /** How many spoken lines per session the model sees. Enough to recognise, short enough to scan. */
 const SPOKEN_TAIL_LINES = 2;
@@ -125,8 +126,14 @@ export interface RoutingContext {
   interruption: InterruptionRecord | null;
   /** Absolute root the project names hang off. Without it the model has to guess a prefix. */
   projects_root: string;
-  /** Directory names under the root — the placement vocabulary, so the model cannot invent a path. */
-  project_dirs: string[];
+  /**
+   * The placement vocabulary — directory names under the root, so the model cannot invent a
+   * path — with how long each has been quiet. Quiet is derived from two signs of life, the
+   * filesystem's and the decision log's own routes, because a human deciding where work goes
+   * sees the dust on a folder; null means neither source could be read, which is unknown,
+   * not ancient.
+   */
+  project_dirs: ProjectEntry[];
   home_dir: string;
   /** The model vocabulary, offered the same way placement is: a list, and nothing outside it. */
   session_models: string[];
@@ -145,7 +152,7 @@ export interface ContextInput {
   /** Full decision entries, for the exchanges view; the dispatches above drive recency. */
   decisions?: DecisionLogEntry[];
   projectsRoot: string;
-  projectDirs: string[];
+  projectDirs: ProjectDir[];
   homeDir: string;
   sessionModels: string[];
   sessionModel: string;
@@ -202,7 +209,7 @@ export function buildContext(input: ContextInput): RoutingContext {
     parked,
     interruption,
     projects_root: input.projectsRoot,
-    project_dirs: input.projectDirs,
+    project_dirs: projectEntries(input),
     home_dir: input.homeDir,
     session_models: input.sessionModels,
     session_model: input.sessionModel,
@@ -227,6 +234,49 @@ export function buildContext(input: ContextInput): RoutingContext {
  * next. A park is an open question, and someone answering a different question in between
  * does not close it.
  */
+export interface ProjectEntry {
+  name: string;
+  /** Whole days since the last sign of life; null when nothing could be read. */
+  quiet_days: number | null;
+}
+
+/**
+ * Dust on the project names. The filesystem gives one reading; the decision log gives the
+ * other — a request routed there and executed is a sign of life the filesystem may not show,
+ * because the session works in the directory without necessarily touching its top level.
+ * A decision that was never executed proves nothing: the router *wanting* to send work
+ * somewhere is not the same as work having happened there.
+ *
+ * Known bias, accepted with eyes open: an executed route counts as life even when it was a
+ * misroute, so the router's own mistakes refresh the very signal meant to expose them. The
+ * first route into a dead folder still meets the full dust — replayed on the real log, the
+ * 2026-08-29 inbox misroute would have seen "quiet for ~5 years" — and it is the repeats
+ * that self-launder. The counterweight is durable correction evidence, deliberately left to
+ * a later round; dropping the route signal instead would blind the reading for projects a
+ * session uses without writing (the clipboard-analysis kind).
+ */
+function projectEntries(input: ContextInput): ProjectEntry[] {
+  const routed = new Map<string, number>();
+  for (const entry of input.decisions ?? []) {
+    if (entry.decision?.action !== "new" || entry.executed !== true) continue;
+    const at = Date.parse(entry.ts);
+    if (!Number.isFinite(at)) continue;
+    const prior = routed.get(entry.decision.cwd);
+    if (prior === undefined || at > prior) routed.set(entry.decision.cwd, at);
+  }
+  return input.projectDirs.map(({ name, last_activity_ms }) => {
+    const viaRoute = routed.get(`${input.projectsRoot}/${name}`) ?? null;
+    const freshest = Math.max(last_activity_ms ?? -Infinity, viaRoute ?? -Infinity);
+    return {
+      name,
+      quiet_days:
+        freshest === -Infinity
+          ? null
+          : Math.max(0, Math.floor((input.now.getTime() - freshest) / 86_400_000)),
+    };
+  });
+}
+
 function standingPark(input: ContextInput, candidates: CandidateSession[]): ParkedRequest | null {
   const decisions = input.decisions ?? [];
   const resolved = new Set(

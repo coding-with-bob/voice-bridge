@@ -19,7 +19,7 @@ import type { Fill } from "./saturation.ts";
  * Bumped whenever the wording changes. The live regression run records it next to the model
  * id, so a table result can be attributed to a specific prompt rather than to "the router".
  */
-export const PROMPT_VERSION = "2026-08-31.1";
+export const PROMPT_VERSION = "2026-09-02.1";
 
 /**
  * How much of the cut answer the router is shown. It needs enough to recognise what the
@@ -53,7 +53,7 @@ Deliberate in this order and stop at the first that fits:
 4. CONTENT MATCH. Otherwise, if a candidate session is clearly about the same thing as the utterance — by its title, its workspace, or what it last spoke — continue that session. Recency breaks a tie. A sleeping session is a normal target: a message wakes it and its whole conversation is still there.
 5. PEEK. Otherwise, if two candidates both plausibly own the utterance and their titles and spoken lines do not settle it, answer with your best guess plus "candidates" naming the two. You will be asked again with an extract from the end of each conversation. This happens at most once, so use it when looking closer would actually change the answer.
 6. LEDGER LOOKUP. Otherwise, if the utterance clearly refers back to earlier work ("that subtitle thing from July", "the session where we fixed the invoices") and no candidate matches, answer {"action":"lookup_ledger","query":"…"} with a few distinctive words. The full spoken ledger is searched — it has no time horizon, unlike the candidate list — and you will be asked again with whatever it found. This also happens at most once.
-7. NAMED PROJECT. Otherwise, if the utterance names or plainly implies one of the project directories, start a new session there.
+7. NAMED PROJECT. Otherwise, if the utterance names one of the project directories, or the work plainly belongs to one, start a new session there. Choosing a project is a claim that the project OWNS this work, and it needs evidence: the person said its name, or the request is clearly about that project's own subject. A directory name that merely resembles the request's topic is not evidence — a name is an address, not an owner — and the cost of guessing wrong is asymmetric: a request sent into the wrong directory is lost silently, while one sent home is resolved there. Be doubly wary of a directory marked quiet: nothing has shown life there for that long, and new work does not belong in a dead folder on the strength of a similar name. When no directory has real evidence, this step does not apply — fall through to HOME.
 8. HOME. Otherwise, if the request is clear but belongs to no particular project, start a new session in the home directory. The skills available there resolve what to do.
 9. CLARIFY. Only if you genuinely cannot tell where it belongs. Do not clarify to be polite, and never clarify a request merely because it is ambitious — ambition is the session's problem, not yours. Nor because no existing session looks like its owner: a clear request that belongs nowhere in particular belongs at home, so not knowing who should handle it is HOME, never a question.
 
@@ -93,9 +93,15 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
     "",
     `PROJECT DIRECTORIES — the absolute path of each is ${context.projects_root}/<name>,`,
     `so a new session in "craft" means cwd ${context.projects_root}/craft:`,
+    ...(context.project_dirs.some((project) => isDusty(project))
+      ? [
+          `A name marked "quiet for …" has had no visible activity for that long — ` +
+            "weigh that in NAMED PROJECT.",
+        ]
+      : []),
     context.project_dirs.length === 0
       ? "(none)"
-      : context.project_dirs.map((name) => `- ${name}`).join("\n"),
+      : context.project_dirs.map(describeProject).join("\n"),
     "",
     `MODELS YOU MAY BE ASKED FOR — a new session runs on ${context.session_model} unless the`,
     'utterance names one of these instead, in which case put it in "model":',
@@ -104,6 +110,28 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
     "UTTERANCE:",
     utterance,
   ].join("\n");
+}
+
+/**
+ * Half a year before a project is called dusty. Under that, silence is a holiday or a slow
+ * season; over it, the odds that new work belongs there on a name match alone drop fast —
+ * the misroute this exists to prevent went to a directory quiet for five years. Rounded
+ * coarsely on purpose: the signal is "dead or alive", not a date.
+ */
+const DUSTY_AFTER_DAYS = 180;
+
+function isDusty(project: { quiet_days: number | null }): boolean {
+  return project.quiet_days !== null && project.quiet_days >= DUSTY_AFTER_DAYS;
+}
+
+function describeProject(project: { name: string; quiet_days: number | null }): string {
+  if (!isDusty(project)) return `- ${project.name}`;
+  const days = project.quiet_days!;
+  const age =
+    days >= 365
+      ? `~${Math.round(days / 365)} year${Math.round(days / 365) === 1 ? "" : "s"}`
+      : `~${Math.round(days / 30)} months`;
+  return `- ${project.name} — quiet for ${age}`;
 }
 
 function describeMostRecent(context: RoutingContext): string {

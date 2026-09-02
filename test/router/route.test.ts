@@ -88,7 +88,7 @@ function harness(overrides: Partial<RouteDeps> = {}) {
     ),
     conventionText: "speak on finish",
     projectsRoot: home, // `workspace` below is a direct child, i.e. an offered placement
-    projectDirs: ["website"],
+    projectDirs: [{ name: "website", last_activity_ms: null }],
     speak: async (text: string) => void spoken.push(text),
     now: () => NOW,
     lockOptions: { pollMs: 5 },

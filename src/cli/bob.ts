@@ -12,7 +12,7 @@ import { runDoctor, type DoctorReport } from "../doctor/run.ts";
 import { route, type RouteResult } from "../router/route.ts";
 import { claudeCliCall } from "../router/model.ts";
 import { readConvention, ConventionError } from "../router/convention.ts";
-import { listProjectDirs, PROJECTS_ROOT } from "../router/projects.ts";
+import { listProjects, PROJECTS_ROOT } from "../router/projects.ts";
 import { collectLogEvents, renderLogEvent, ALL_SOURCES } from "../router/log-view.ts";
 import { runGc, type GcResult } from "../gc/run.ts";
 import { runInit, type InitResult } from "../init/run.ts";
@@ -144,7 +144,7 @@ async function runRoute(utterance: string, dryRun: boolean): Promise<RouteResult
     modelCall: claudeCliCall,
     conventionText: readConvention(paths.conventionFile),
     projectsRoot: PROJECTS_ROOT,
-    projectDirs: listProjectDirs(),
+    projectDirs: listProjects(),
     speak: async (text: string) => {
       // Sessionless on purpose: a router ack is not an interaction with any session,
       // so the recency derivation must not see it as one.

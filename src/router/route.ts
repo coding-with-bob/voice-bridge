@@ -18,6 +18,7 @@ import type { RouterDecision, DecisionLogEntry } from "../contracts/decision.ts"
 import { candidatesOf, correctionTarget, parseRouterDecision } from "../contracts/decision.ts";
 import type { OmnigentClient } from "../omnigent/client.ts";
 import type { PoolSession } from "../omnigent/parse.ts";
+import type { ProjectDir } from "./projects.ts";
 import { acquireLock, type LockOptions } from "../say/lock.ts";
 import {
   addressableIds,
@@ -76,7 +77,7 @@ export interface RouteDeps {
   modelCall: ModelCall;
   conventionText: string;
   projectsRoot: string;
-  projectDirs: string[];
+  projectDirs: ProjectDir[];
   /**
    * Speaks one sentence out loud; sessionless, so the recency derivation ignores it. It must
    * speak **pause-exempt** (C7c): the ack is the event the quiet window is waiting for, so an

@@ -4,6 +4,7 @@ import type { PoolSession } from "../../src/omnigent/parse.ts";
 import type { SpokenLogEntry } from "../../src/contracts/spoken-log.ts";
 import type { InterruptionRecord } from "../../src/contracts/playback.ts";
 import type { DecisionLogEntry } from "../../src/contracts/decision.ts";
+import type { ProjectDir } from "../../src/router/projects.ts";
 
 const NOW = new Date("2026-08-15T12:00:00.000Z");
 const minutesAgo = (minutes: number) => Math.floor(NOW.getTime() / 1000) - minutes * 60;
@@ -40,7 +41,10 @@ const input = (overrides: Partial<ContextInput> = {}): ContextInput => ({
   projectsRoot: "/Users/sam/dev",
   sessionModels: ["claude-opus-5", "claude-fable-5"],
   sessionModel: "claude-opus-5",
-  projectDirs: ["website", "pipeline"],
+  projectDirs: [
+    { name: "website", last_activity_ms: null },
+    { name: "pipeline", last_activity_ms: null },
+  ],
   homeDir: "/Users/sam/bob",
   followupWindowMin: 30,
   candidateWindowDays: 14,
@@ -439,5 +443,62 @@ describe("digest", () => {
   test("says so plainly when the pool is empty", () => {
     expect(buildContext(input()).digest).toContain("0 candidates");
     expect(buildContext(input()).digest).toContain("no recent interaction");
+  });
+});
+
+describe("project staleness is derived, not stored", () => {
+  const dir = (name: string, daysQuiet: number | null): ProjectDir => ({
+    name,
+    last_activity_ms: daysQuiet === null ? null : NOW.getTime() - daysQuiet * 86_400_000,
+  });
+
+  const routedTo = (cwd: string, minutes: number, executed = true): DecisionLogEntry => ({
+    ts: new Date(NOW.getTime() - minutes * 60_000).toISOString(),
+    utterance: "u",
+    context_digest: "d",
+    decision: { action: "new", cwd, request: "r", ack: "a" },
+    latency_ms: 5,
+    model: "claude-opus-5",
+    target_session_id: executed ? "fresh" : null,
+    executed,
+    reachback: false,
+    peeked: false,
+    fallback: false,
+  });
+
+  test("quiet days come from the filesystem's last sign of life", () => {
+    const context = buildContext(input({ projectDirs: [dir("website", 200), dir("fresh", 0)] }));
+    expect(context.project_dirs).toEqual([
+      { name: "website", quiet_days: 200 },
+      { name: "fresh", quiet_days: 0 },
+    ]);
+  });
+
+  test("a request routed there recently is life the filesystem may not show", () => {
+    const context = buildContext(
+      input({
+        projectDirs: [dir("website", 300)],
+        decisions: [routedTo("/Users/sam/dev/website", 90)],
+      }),
+    );
+    expect(context.project_dirs).toEqual([{ name: "website", quiet_days: 0 }]);
+  });
+
+  test("a route that never executed proves nothing, and neither does another project's", () => {
+    const context = buildContext(
+      input({
+        projectDirs: [dir("website", 300)],
+        decisions: [
+          routedTo("/Users/sam/dev/website", 60, false),
+          routedTo("/Users/sam/dev/pipeline", 30),
+        ],
+      }),
+    );
+    expect(context.project_dirs).toEqual([{ name: "website", quiet_days: 300 }]);
+  });
+
+  test("no reading at all is unknown, not ancient", () => {
+    const context = buildContext(input({ projectDirs: [dir("website", null)] }));
+    expect(context.project_dirs).toEqual([{ name: "website", quiet_days: null }]);
   });
 });
