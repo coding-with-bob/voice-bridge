@@ -42,8 +42,8 @@ const input = (overrides: Partial<ContextInput> = {}): ContextInput => ({
   sessionModels: ["claude-opus-5", "claude-fable-5"],
   sessionModel: "claude-opus-5",
   projectDirs: [
-    { name: "website", last_activity_ms: null },
-    { name: "pipeline", last_activity_ms: null },
+    { name: "website", last_activity_ms: null, description: null },
+    { name: "pipeline", last_activity_ms: null, description: null },
   ],
   homeDir: "/Users/sam/bob",
   followupWindowMin: 30,
@@ -450,13 +450,19 @@ describe("project staleness is derived, not stored", () => {
   const dir = (name: string, daysQuiet: number | null): ProjectDir => ({
     name,
     last_activity_ms: daysQuiet === null ? null : NOW.getTime() - daysQuiet * 86_400_000,
+    description: null,
   });
 
-  const routedTo = (cwd: string, minutes: number, executed = true): DecisionLogEntry => ({
+  const routedTo = (
+    cwd: string,
+    minutes: number,
+    executed = true,
+    request = "Run the fetch",
+  ): DecisionLogEntry => ({
     ts: new Date(NOW.getTime() - minutes * 60_000).toISOString(),
     utterance: "u",
     context_digest: "d",
-    decision: { action: "new", cwd, request: "r", ack: "a" },
+    decision: { action: "new", cwd, request, ack: "a" },
     latency_ms: 5,
     model: "claude-opus-5",
     target_session_id: executed ? "fresh" : null,
@@ -469,8 +475,8 @@ describe("project staleness is derived, not stored", () => {
   test("quiet days come from the filesystem's last sign of life", () => {
     const context = buildContext(input({ projectDirs: [dir("website", 200), dir("fresh", 0)] }));
     expect(context.project_dirs).toEqual([
-      { name: "website", quiet_days: 200 },
-      { name: "fresh", quiet_days: 0 },
+      { name: "website", quiet_days: 200, description: null, recent_requests: [] },
+      { name: "fresh", quiet_days: 0, description: null, recent_requests: [] },
     ]);
   });
 
@@ -481,7 +487,14 @@ describe("project staleness is derived, not stored", () => {
         decisions: [routedTo("/Users/sam/dev/website", 90)],
       }),
     );
-    expect(context.project_dirs).toEqual([{ name: "website", quiet_days: 0 }]);
+    expect(context.project_dirs).toEqual([
+      {
+        name: "website",
+        quiet_days: 0,
+        description: null,
+        recent_requests: ["Run the fetch"],
+      },
+    ]);
   });
 
   test("a route that never executed proves nothing, and neither does another project's", () => {
@@ -494,11 +507,117 @@ describe("project staleness is derived, not stored", () => {
         ],
       }),
     );
-    expect(context.project_dirs).toEqual([{ name: "website", quiet_days: 300 }]);
+    expect(context.project_dirs).toEqual([
+      { name: "website", quiet_days: 300, description: null, recent_requests: [] },
+    ]);
   });
 
   test("no reading at all is unknown, not ancient", () => {
     const context = buildContext(input({ projectDirs: [dir("website", null)] }));
-    expect(context.project_dirs).toEqual([{ name: "website", quiet_days: null }]);
+    expect(context.project_dirs).toEqual([
+      { name: "website", quiet_days: null, description: null, recent_requests: [] },
+    ]);
+  });
+});
+
+describe("what went to a project before is its routing history", () => {
+  const dir = (name: string): ProjectDir => ({
+    name,
+    last_activity_ms: null,
+    description: null,
+  });
+
+  const newTo = (
+    cwd: string,
+    minutes: number,
+    request: string,
+    overrides: Partial<DecisionLogEntry> = {},
+  ): DecisionLogEntry => ({
+    ts: new Date(NOW.getTime() - minutes * 60_000).toISOString(),
+    utterance: "u",
+    context_digest: "d",
+    decision: { action: "new", cwd, request, ack: "a" },
+    latency_ms: 5,
+    model: "claude-opus-5",
+    target_session_id: "born",
+    executed: true,
+    reachback: false,
+    peeked: false,
+    fallback: false,
+    ...overrides,
+  });
+
+  test("the newest requests routed there, capped at two, newest first", () => {
+    const context = buildContext(
+      input({
+        projectDirs: [dir("tv")],
+        decisions: [
+          newTo("/Users/sam/dev/tv", 300, "oldest"),
+          newTo("/Users/sam/dev/tv", 200, "older"),
+          newTo("/Users/sam/dev/tv", 100, "newest"),
+        ],
+      }),
+    );
+    expect(context.project_dirs[0]!.recent_requests).toEqual(["newest", "older"]);
+  });
+
+  test("a corrected route is not evidence — the person said it was wrong", () => {
+    const wrong = newTo("/Users/sam/dev/tv", 100, "wrong one");
+    const undo: DecisionLogEntry = {
+      ...newTo("/Users/sam/dev/tv", 50, "unused"),
+      decision: { action: "undo", corrects: "x1", ack: "Rendben." },
+      target_session_id: null,
+      executed: false,
+      correction: { of_session_id: "born", of_ts: wrong.ts, outcome: "deleted" },
+    };
+    const context = buildContext(
+      input({ projectDirs: [dir("tv")], decisions: [wrong, undo] }),
+    );
+    expect(context.project_dirs[0]!.recent_requests).toEqual([]);
+  });
+
+  test("a continue into a session living in the project counts as its history too", () => {
+    const context = buildContext(
+      input({
+        projectDirs: [dir("tv")],
+        sessions: [session({ id: "s-tv", workspace: "/Users/sam/dev/tv" })],
+        decisions: [
+          {
+            ...newTo("/Users/sam/dev/ignored", 40, "unused"),
+            decision: {
+              action: "continue",
+              session_id: "s-tv",
+              request: "and the second season too",
+              ack: "a",
+              request_kind: "follow-up",
+            },
+            target_session_id: "s-tv",
+          },
+        ],
+      }),
+    );
+    expect(context.project_dirs[0]!.recent_requests).toEqual(["and the second season too"]);
+  });
+
+  test("identical repeats collapse — a workflow run daily is one line of vocabulary", () => {
+    const context = buildContext(
+      input({
+        projectDirs: [dir("tv")],
+        decisions: [
+          newTo("/Users/sam/dev/tv", 300, "Run the fetch episodes workflow"),
+          newTo("/Users/sam/dev/tv", 100, "Run the fetch episodes workflow"),
+        ],
+      }),
+    );
+    expect(context.project_dirs[0]!.recent_requests).toEqual(["Run the fetch episodes workflow"]);
+  });
+
+  test("the description travels from the directory listing onto the entry", () => {
+    const context = buildContext(
+      input({
+        projectDirs: [{ name: "tv", last_activity_ms: null, description: "TV Time → Trakt" }],
+      }),
+    );
+    expect(context.project_dirs[0]!.description).toBe("TV Time → Trakt");
   });
 });

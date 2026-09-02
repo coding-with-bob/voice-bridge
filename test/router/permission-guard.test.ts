@@ -42,7 +42,7 @@ function context(candidates: CandidateSession[]): RoutingContext {
     parked: null,
     interruption: null,
     projects_root: PROJECTS,
-    project_dirs: [{ name: "inbox", quiet_days: null }],
+    project_dirs: [{ name: "inbox", quiet_days: null, description: null, recent_requests: [] }],
     home_dir: HOME,
     session_models: ["claude-opus-5"],
     session_model: "claude-opus-5",

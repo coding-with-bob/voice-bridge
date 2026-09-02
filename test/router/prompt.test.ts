@@ -30,8 +30,8 @@ const context = (overrides: Partial<RoutingContext> = {}): RoutingContext => ({
   recent_exchanges: [],
   projects_root: "/Users/sam/dev",
   project_dirs: [
-    { name: "craft", quiet_days: 3 },
-    { name: "pipeline", quiet_days: null },
+    { name: "craft", quiet_days: 3, description: null, recent_requests: [] },
+    { name: "pipeline", quiet_days: null, description: null, recent_requests: [] },
   ],
   session_models: ["claude-opus-5", "claude-fable-5"],
   session_model: "claude-opus-5",
@@ -563,10 +563,10 @@ describe("staleness is shown as dust on the name, and ownership needs evidence",
     const prompt = buildUserPrompt(
       context({
         project_dirs: [
-          { name: "craft", quiet_days: 3 },
-          { name: "gmail", quiet_days: 1900 },
-          { name: "tapes", quiet_days: 200 },
-          { name: "pipeline", quiet_days: null },
+          { name: "craft", quiet_days: 3, description: null, recent_requests: [] },
+          { name: "gmail", quiet_days: 1900, description: null, recent_requests: [] },
+          { name: "tapes", quiet_days: 200, description: null, recent_requests: [] },
+          { name: "pipeline", quiet_days: null, description: null, recent_requests: [] },
         ],
       }),
       "x",
@@ -580,7 +580,7 @@ describe("staleness is shown as dust on the name, and ownership needs evidence",
 
   test("the mark is explained only when something carries it", () => {
     const marked = buildUserPrompt(
-      context({ project_dirs: [{ name: "gmail", quiet_days: 400 }] }),
+      context({ project_dirs: [{ name: "gmail", quiet_days: 400, description: null, recent_requests: [] }] }),
       "x",
       NOW,
     );
@@ -592,7 +592,7 @@ describe("staleness is shown as dust on the name, and ownership needs evidence",
 
   test("half a year of quiet is the threshold — a project merely on holiday is not dusty", () => {
     const prompt = buildUserPrompt(
-      context({ project_dirs: [{ name: "tapes", quiet_days: 179 }] }),
+      context({ project_dirs: [{ name: "tapes", quiet_days: 179, description: null, recent_requests: [] }] }),
       "x",
       NOW,
     );
@@ -608,6 +608,67 @@ describe("staleness is shown as dust on the name, and ownership needs evidence",
       SYSTEM_PROMPT.indexOf("8. HOME"),
     );
     expect(step).toContain("evidence");
+    expect(step).toContain("gone there before");
     expect(step).toContain("HOME");
+  });
+});
+
+describe("a project line carries what it is and what came here before", () => {
+  test("description and history render on the name's line, in that order", () => {
+    const prompt = buildUserPrompt(
+      context({
+        project_dirs: [
+          {
+            name: "tv",
+            quiet_days: 2,
+            description: "TV Time → Trakt migration",
+            recent_requests: ["Run the fetch episodes workflow", "mark watched"],
+          },
+        ],
+      }),
+      "x",
+      NOW,
+    );
+    expect(prompt).toContain(
+      '- tv — TV Time → Trakt migration | before: "Run the fetch episodes workflow"; "mark watched"',
+    );
+  });
+
+  test("dust joins the same line when the project is both described and dead", () => {
+    const prompt = buildUserPrompt(
+      context({
+        project_dirs: [
+          {
+            name: "gmail",
+            quiet_days: 1900,
+            description: "PHP Gmail API quickstart",
+            recent_requests: [],
+          },
+        ],
+      }),
+      "x",
+      NOW,
+    );
+    expect(prompt).toContain("- gmail — PHP Gmail API quickstart — quiet for ~5 years");
+  });
+
+  test("a long request is cut, not spilled — vocabulary, not transcript", () => {
+    const prompt = buildUserPrompt(
+      context({
+        project_dirs: [
+          {
+            name: "tv",
+            quiet_days: null,
+            description: null,
+            recent_requests: ["a".repeat(120)],
+          },
+        ],
+      }),
+      "x",
+      NOW,
+    );
+    const line = prompt.split("\n").find((l) => l.startsWith("- tv"))!;
+    expect(line.length).toBeLessThan(100);
+    expect(line).toContain("…");
   });
 });

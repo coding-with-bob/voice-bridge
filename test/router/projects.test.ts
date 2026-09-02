@@ -45,6 +45,48 @@ describe("listProjects", () => {
     expect(names(root)).toEqual(["linked", "real"]);
   });
 
+  test("the description is the first heading of CLAUDE.md, with README.md as fallback", () => {
+    const a = join(root, "alpha");
+    mkdirSync(a);
+    writeFileSync(join(a, "CLAUDE.md"), "# Alpha — the subtitle pipeline\n\nrules...");
+    writeFileSync(join(a, "README.md"), "# Something else\n");
+    const b = join(root, "beta");
+    mkdirSync(b);
+    writeFileSync(join(b, "README.md"), "## beta — invoice downloader\n");
+    const [alpha, beta] = listProjects(root);
+    expect(alpha!.description).toBe("Alpha — the subtitle pipeline");
+    expect(beta!.description).toBe("beta — invoice downloader");
+  });
+
+  test("a heading that only repeats the name, or names the file, says nothing — null", () => {
+    const a = join(root, "netwatch");
+    mkdirSync(a);
+    writeFileSync(join(a, "README.md"), "# netwatch\n");
+    const b = join(root, "growcery");
+    mkdirSync(b);
+    writeFileSync(join(b, "CLAUDE.md"), "# CLAUDE.md\n");
+    const c = join(root, "bare");
+    mkdirSync(c);
+    const [x, y, z] = listProjects(root);
+    expect(x!.description).toBeNull(); // bare
+    expect(y!.description).toBeNull(); // growcery
+    expect(z!.description).toBeNull(); // netwatch
+  });
+
+  test("prose without a heading is not a description — instructions are not an identity", () => {
+    const a = join(root, "alpha");
+    mkdirSync(a);
+    writeFileSync(join(a, "CLAUDE.md"), "Answer in Hungarian. Never push.\n");
+    expect(listProjects(root)[0]!.description).toBeNull();
+  });
+
+  test("a description is capped at 80 characters", () => {
+    const a = join(root, "alpha");
+    mkdirSync(a);
+    writeFileSync(join(a, "CLAUDE.md"), `# ${"very ".repeat(30)}long\n`);
+    expect(listProjects(root)[0]!.description!.length).toBeLessThanOrEqual(80);
+  });
+
   test("last activity is the directory's own mtime", () => {
     const dir = join(root, "website");
     mkdirSync(dir);

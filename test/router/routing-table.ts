@@ -1168,7 +1168,11 @@ export async function runCase(
           },
       conventionText: "speak on finish",
       projectsRoot: PROJECTS_ROOT,
-      projectDirs: PROJECT_DIRS.map((name) => ({ name, last_activity_ms: null })),
+      projectDirs: PROJECT_DIRS.map((name) => ({
+        name,
+        last_activity_ms: null,
+        description: null,
+      })),
       speak: async () => {},
       now: () => NOW,
       lockOptions: { pollMs: 5 },

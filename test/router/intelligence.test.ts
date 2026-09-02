@@ -108,7 +108,7 @@ function harness(options: {
     modelCall: model.call,
     conventionText: "speak on finish",
     projectsRoot: "/Users/sam/dev",
-    projectDirs: [{ name: "website", last_activity_ms: null }],
+    projectDirs: [{ name: "website", last_activity_ms: null, description: null }],
     speak: async () => {},
     now: () => NOW,
     lockOptions: { pollMs: 5 },

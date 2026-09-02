@@ -238,6 +238,14 @@ export interface ProjectEntry {
   name: string;
   /** Whole days since the last sign of life; null when nothing could be read. */
   quiet_days: number | null;
+  /** What the project says it is (see ProjectDir); the *mi ez* half of the evidence. */
+  description: string | null;
+  /**
+   * The newest requests that actually went there — executed routes only, corrected ones
+   * subtracted, identical repeats collapsed, capped at two. The *mi jar ide* half: the
+   * vocabulary of a project's recurring work, which no directory name or README carries.
+   */
+  recent_requests: string[];
 }
 
 /**
@@ -255,17 +263,51 @@ export interface ProjectEntry {
  * a later round; dropping the route signal instead would blind the reading for projects a
  * session uses without writing (the clipboard-analysis kind).
  */
+const RECENT_REQUESTS_MAX = 2;
+
 function projectEntries(input: ContextInput): ProjectEntry[] {
+  // A spoken correction withdraws the evidence: the person said that route was wrong, so
+  // it must count neither as life nor as vocabulary. of_ts is the durable pointer.
+  const corrected = new Set(
+    (input.decisions ?? [])
+      .map((entry) => entry.correction?.of_ts)
+      .filter((ts): ts is string => ts !== undefined),
+  );
+  const workspaceOf = new Map(
+    input.sessions
+      .filter((session) => session.workspace !== null)
+      .map((session) => [session.id, session.workspace as string]),
+  );
+
   const routed = new Map<string, number>();
-  for (const entry of input.decisions ?? []) {
-    if (entry.decision?.action !== "new" || entry.executed !== true) continue;
+  const requests = new Map<string, string[]>();
+  const entries = [...(input.decisions ?? [])].sort(
+    (left, right) => Date.parse(right.ts) - Date.parse(left.ts),
+  );
+  for (const entry of entries) {
+    if (entry.executed !== true || corrected.has(entry.ts)) continue;
+    const decision = entry.decision;
+    const cwd =
+      decision?.action === "new"
+        ? decision.cwd
+        : decision?.action === "continue"
+          ? (workspaceOf.get(decision.session_id) ?? null)
+          : null;
+    if (cwd === null || decision === null) continue;
     const at = Date.parse(entry.ts);
     if (!Number.isFinite(at)) continue;
-    const prior = routed.get(entry.decision.cwd);
-    if (prior === undefined || at > prior) routed.set(entry.decision.cwd, at);
+    const prior = routed.get(cwd);
+    if (prior === undefined || at > prior) routed.set(cwd, at);
+    if (decision.action !== "new" && decision.action !== "continue") continue;
+    const seen = requests.get(cwd) ?? [];
+    if (seen.length < RECENT_REQUESTS_MAX && !seen.includes(decision.request)) {
+      requests.set(cwd, [...seen, decision.request]);
+    }
   }
-  return input.projectDirs.map(({ name, last_activity_ms }) => {
-    const viaRoute = routed.get(`${input.projectsRoot}/${name}`) ?? null;
+
+  return input.projectDirs.map(({ name, last_activity_ms, description }) => {
+    const path = `${input.projectsRoot}/${name}`;
+    const viaRoute = routed.get(path) ?? null;
     const freshest = Math.max(last_activity_ms ?? -Infinity, viaRoute ?? -Infinity);
     return {
       name,
@@ -273,6 +315,8 @@ function projectEntries(input: ContextInput): ProjectEntry[] {
         freshest === -Infinity
           ? null
           : Math.max(0, Math.floor((input.now.getTime() - freshest) / 86_400_000)),
+      description,
+      recent_requests: requests.get(path) ?? [],
     };
   });
 }
