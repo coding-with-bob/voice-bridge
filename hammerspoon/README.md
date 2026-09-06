@@ -58,16 +58,28 @@ cost nothing — recording follows the chord, not the sound.
   never outlive its stop by more than the grace period.
 - The last recording is kept at `~/bob/state/ptt-last.wav` until the next press — it is the
   debug artifact when a transcription looks wrong (`bob dictate --stt-only` replays it).
-- **A capture that produces no bytes for 2.5 s is declared dead on the spot** — alert,
+- **A capture whose wav stops growing for 2.5 s is declared dead on the spot** — alert,
   Basso, take cancelled — instead of letting the speaker finish a question into a dead
-  microphone. ffmpeg writes with `-flush_packets 1`, so a live mic shows data on disk well
-  inside a second (measured ~16 KiB at 0.5 s); an empty file at 2.5 s means no frames are
-  coming. Observed 2026-08-16: AVCaptureSession running, CoreAudio IO started, and still
-  zero frames reached ffmpeg — a one-off that 22 scripted repro takes could not reproduce.
+  microphone. ffmpeg writes with `-flush_packets 1`, so a live mic grows the file well
+  inside a second (measured ~16 KiB at 0.5 s), and PCM grows on silence too, so a thinking
+  pause never trips it. The check runs every 0.5 s for the whole hold, not once at the
+  start, because the failure has two shapes: **dead-air** (2026-08-16: AVCaptureSession
+  running, CoreAudio IO started, and still zero frames reached ffmpeg) and **stalled**
+  (2026-09-06: 4 s of frames out of a 39 s hold, then nothing — ffmpeg ignored its SIGINT,
+  was SIGKILLed, and the 4 s fragment went to the router, which could only ask what it
+  meant). A stall names the seconds it did capture, so the speaker knows how much to repeat.
+  A cancel from the health check is never downgraded by the release that follows it.
 - **Every take is logged** to `~/bob/logs/ptt.jsonl`: outcome (`dispatched` / `empty` /
-  `dead-air` / `cancelled` / `too-short`), hold duration, wav size, ffmpeg exit code, and —
-  for failures — the tail of ffmpeg's stderr. The log exists because the 2026-08-16 empty
-  take left no evidence at all; the next one will name its cause.
+  `dead-air` / `stalled` / `cancelled` / `too-short`), hold duration, wav size and the
+  seconds of audio it holds (the two side by side are the health signal), ffmpeg exit code,
+  and the tail of ffmpeg's stderr for every failure and for any dispatched take that did
+  not exit the ordinary way (255 after a handled SIGINT). The log exists because the
+  2026-08-16 empty take left no evidence at all; the next one will name its cause.
+- **Scripted takes** for reproducing capture failures without a hand on the chord:
+  `hs -c "heybobPtt.start()"`, then `hs -c "heybobPtt.stop(true)"` (cancel) or
+  `heybobPtt.stop(false)` (release). Freezing the recorder mid-take with
+  `kill -STOP $(hs -c "print(heybobPtt.pid())")` reproduces the stall exactly as observed
+  (exit 9, SIGINT ignored) and is how the watchdog was verified.
 
 ## Configuration
 

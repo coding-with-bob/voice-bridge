@@ -19,6 +19,10 @@ local MAX_SECONDS = 120 -- runaway protection: a held chord is not a stuck one
 local MIN_SECONDS = 0.25 -- below this it was a fat-finger, not an utterance
 local KILL_GRACE = 2 -- seconds a recorder may outlive its SIGINT before SIGKILL
 local DEAD_AIR_SECONDS = 2.5 -- with -flush_packets 1 data hits disk within ~1.5s of a live mic
+local HEALTH_POLL_SECONDS = 0.5 -- how often the wav size is read while the chord is held
+local NORMAL_EXIT = 255 -- ffmpeg's exit status after a handled SIGINT; anything else is worth its stderr
+local WAV_HEADER_BYTES = 44 -- a wav of exactly this size carried no audio at all
+local WAV_BYTES_PER_SECOND = 16000 * 2 -- mono 16 kHz s16le, matching the ffmpeg arguments below
 
 local HOME = os.getenv("HOME")
 local FFMPEG = "/opt/homebrew/bin/ffmpeg"
@@ -32,12 +36,18 @@ local PTT_LOG = HOME .. "/bob/logs/ptt.jsonl"
 
 local recorder = nil
 local cancelled = false
-local deadAir = false -- the dead-air check tripped: the cancel is a failure, not a choice
+local failure = nil -- "dead-air" | "stalled": the health check tripped, so the cancel is a failure, not a choice
 local startedAt = 0
+local lastWavBytes = 0
+local lastGrowthAt = 0
 local alertId = nil
 local watchdog = nil
-local deadAirTimer = nil
+local healthTimer = nil
 local killTimer = nil -- module-local on purpose: a timer held only by a closure gets GC'd
+
+local function audioSeconds(wavBytes)
+  return math.max(0, wavBytes - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND
+end
 
 local function notify(text)
   -- Basso on purpose: the 2026-08-16 empty-take incident was reported as "nothing
@@ -51,6 +61,9 @@ end
 local function logTake(fields)
   fields.ts = os.date("!%Y-%m-%dT%H:%M:%SZ")
   fields.wav_bytes = hs.fs.attributes(WAV, "size") or 0
+  -- audio_seconds next to held_seconds is the health signal in one glance: the 2026-09-06
+  -- stall (39 s held, 4 s of audio) hid in plain sight until someone divided the two.
+  fields.audio_seconds = math.floor(audioSeconds(fields.wav_bytes) * 100) / 100
   fields.held_seconds = math.floor((hs.timer.secondsSinceEpoch() - startedAt) * 100) / 100
   local f = io.open(PTT_LOG, "a")
   if f then
@@ -83,21 +96,24 @@ local function stopUi()
     watchdog:stop()
     watchdog = nil
   end
-  if deadAirTimer then
-    deadAirTimer:stop()
-    deadAirTimer = nil
+  if healthTimer then
+    healthTimer:stop()
+    healthTimer = nil
   end
 end
 
 local function dispatch(exitCode, stderrTail)
   local size = hs.fs.attributes(WAV, "size") or 0
-  if size <= 44 then -- a wav of header-only size means no audio ever arrived
+  if size <= WAV_HEADER_BYTES then -- a wav of header-only size means no audio ever arrived
     logTake({ outcome = "empty", exit_code = exitCode, stderr = stderrTail })
     notify("recording produced no audio — check Hammerspoon's microphone permission")
     resumeQueue() -- nothing will be routed, so nothing else would lift the pause
     return
   end
-  logTake({ outcome = "dispatched", exit_code = exitCode })
+  -- A dispatched take that needed the SIGKILL (exit 9) is a take ffmpeg could not end on
+  -- its own; its stderr is the only witness to why, so keep it whenever the exit is not
+  -- the ordinary one. The 2026-09-06 stall went to the router with exit 9 and no stderr.
+  logTake({ outcome = "dispatched", exit_code = exitCode, stderr = exitCode ~= NORMAL_EXIT and stderrTail or nil })
   -- Failure notifications belong to the script (mirrors raycast/heybob.sh); success
   -- needs nothing here, because the router's acknowledgement is already speech.
   hs.task.new("/bin/bash", nil, { DISPATCH, WAV }):start()
@@ -113,7 +129,7 @@ local function onRecorderExit(exitCode, _, stdErr)
   end
   stopUi()
   if wasCancelled then
-    logTake({ outcome = deadAir and "dead-air" or "cancelled", exit_code = exitCode, stderr = deadAir and stderrTail or nil })
+    logTake({ outcome = failure or "cancelled", exit_code = exitCode, stderr = failure and stderrTail or nil })
     resumeQueue()
     return
   end
@@ -127,7 +143,15 @@ end
 
 local function stopRecording(cancel)
   if not recorder then return end
-  cancelled = cancel
+  -- A cancel is never downgraded: the health check cancels while the chord is still held,
+  -- and the release that follows within the kill grace must not turn the take back into a
+  -- dispatch of whatever fragment reached the disk. A second stop also never re-signals.
+  cancelled = cancelled or cancel
+  if killTimer then return end
+  if healthTimer then -- the take is over; a wav that stops growing after SIGINT is not a stall
+    healthTimer:stop()
+    healthTimer = nil
+  end
   local task = recorder
   task:interrupt() -- SIGINT: ffmpeg finalises the wav header, then onRecorderExit fires
   -- An ffmpeg wedged opening its input device ignores SIGINT (its graceful handler never
@@ -148,8 +172,10 @@ local function startRecording()
   hushPlayback() -- PTT is the barge-in: no second shortcut, no waiting on the answer
   os.remove(WAV)
   cancelled = false
-  deadAir = false
+  failure = nil
   startedAt = hs.timer.secondsSinceEpoch()
+  lastWavBytes = 0
+  lastGrowthAt = startedAt
   recorder = hs.task.new(FFMPEG, onRecorderExit, {
     "-y",
     "-loglevel",
@@ -172,20 +198,48 @@ local function startRecording()
   watchdog = hs.timer.doAfter(MAX_SECONDS, function()
     stopRecording(false) -- treated as a release, not an error
   end)
-  -- The 2026-08-16 empty-take incident: AVCaptureSession running, IO started, yet not
-  -- one frame reached ffmpeg — discovered only after speaking a whole question into it.
-  -- With immediate flushing, a live mic shows bytes on disk well inside 2.5s, so a still-
-  -- empty wav here means the capture is dead: say so NOW, while the speaker can retry.
-  deadAirTimer = hs.timer.doAfter(DEAD_AIR_SECONDS, function()
-    deadAirTimer = nil
-    if recorder == nil then return end
-    if (hs.fs.attributes(WAV, "size") or 0) > 44 then return end
-    deadAir = true
-    stopRecording(true)
-    hs.alert.show("🎙️✗ nincs hang a mikrofonból — engedd el, és próbáld újra", 4)
-    notify("dead capture: ffmpeg got no audio frames — take logged to ~/bob/logs/ptt.jsonl")
+  -- Capture health, watched for the whole take. Two incidents shaped this:
+  --   2026-08-16: AVCaptureSession running, IO started, yet not one frame reached ffmpeg —
+  --   discovered only after speaking a whole question into it ("dead-air").
+  --   2026-09-06: frames flowed for 4 s of a 39 s hold, then stopped; ffmpeg ignored its
+  --   SIGINT, was SIGKILLed, and the 4 s fragment went to the router ("stalled").
+  -- With immediate flushing, a live mic grows the wav well inside a second — PCM grows on
+  -- silence too, so a thinking pause never looks like a stall. A wav that has not grown for
+  -- DEAD_AIR_SECONDS means no frames are coming: say so NOW, while the speaker can retry.
+  healthTimer = hs.timer.doEvery(HEALTH_POLL_SECONDS, function()
+    if recorder == nil or failure then return end
+    local size = hs.fs.attributes(WAV, "size") or 0
+    local now = hs.timer.secondsSinceEpoch()
+    if size > lastWavBytes then
+      lastWavBytes = size
+      lastGrowthAt = now
+      return
+    end
+    if now - lastGrowthAt < DEAD_AIR_SECONDS then return end
+    if size <= WAV_HEADER_BYTES then
+      failure = "dead-air"
+      stopRecording(true)
+      hs.alert.show("🎙️✗ nincs hang a mikrofonból — engedd el, és próbáld újra", 4)
+      notify("dead capture: ffmpeg got no audio frames — take logged to ~/bob/logs/ptt.jsonl")
+    else
+      failure = "stalled"
+      local got = audioSeconds(size)
+      stopRecording(true)
+      hs.alert.show(string.format("🎙️✗ a felvétel elakadt %.0f mp után — engedd el, és próbáld újra", got), 4)
+      notify(string.format("stalled capture: ffmpeg stopped receiving audio after %.1f s — take logged to ~/bob/logs/ptt.jsonl", got))
+    end
   end)
 end
+
+-- Scripted takes, for reproducing capture failures without a hand on the chord:
+--   hs -c "heybobPtt.start()"; sleep 3; hs -c "heybobPtt.stop(true)"
+-- A stall is simulated by freezing the recorder mid-take: kill -STOP $(hs -c "print(heybobPtt.pid())").
+-- Global on purpose, like the taps below: the `hs` CLI can only reach globals.
+heybobPtt = {
+  start = startRecording,
+  stop = stopRecording,
+  pid = function() return recorder and recorder:pid() or nil end,
+}
 
 local escCode = hs.keycodes.map.escape
 
