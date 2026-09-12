@@ -17,9 +17,11 @@ key, pauses are free.
 
 ## Install
 
-1. `brew install --cask hammerspoon` and `brew install ffmpeg` (both already present if this
-   machine ran the setup once).
-2. Symlink the module and require it:
+1. `brew install --cask hammerspoon` (already present if this machine ran the setup once).
+2. Build the recorder: `hammerspoon/recorder/build.sh`. It needs only the Command Line Tools
+   `swiftc`, and the binary must exist before the first press — the PTT names it explicitly
+   if it is missing rather than looking like a dead microphone.
+3. Symlink the module and require it:
    ```bash
    mkdir -p ~/.hammerspoon
    ln -sf ~/dev/hey-bob/hammerspoon/heybob-ptt.lua ~/.hammerspoon/heybob-ptt.lua
@@ -29,11 +31,12 @@ key, pauses are free.
    `hs.ipc` is not part of the PTT — it opens the message port the `hs` CLI needs, so the
    config can be reloaded and inspected from the terminal (`hs -c "hs.reload()"`) instead of
    relaunching the app.
-3. Launch Hammerspoon and grant the two permissions it asks for, both one-time:
-   **Accessibility** (the event tap that sees the key) and **Microphone** (the ffmpeg it
-   spawns records under Hammerspoon's identity). Enable *Launch Hammerspoon at login* in its
-   preferences.
-4. The ElevenLabs key in the Keychain must carry the **speech_to_text** permission — a scoped
+4. Launch Hammerspoon and grant the two permissions it asks for, both one-time:
+   **Accessibility** (the event tap that sees the key) and **Microphone** (the recorder it
+   spawns captures under Hammerspoon's identity — the grant belongs to the parent process,
+   not to the binary, which is why rebuilding the recorder never re-prompts). Enable
+   *Launch Hammerspoon at login* in its preferences.
+5. The ElevenLabs key in the Keychain must carry the **speech_to_text** permission — a scoped
    key minted for TTS alone gets a loud 401 naming exactly this. Fix it in the ElevenLabs
    dashboard (API Keys → edit → enable Speech to Text), no code change needed.
 
@@ -52,28 +55,30 @@ cost nothing — recording follows the chord, not the sound.
 - **Releases under 0.25 s** are dropped as fat-fingers.
 - **120 s cap** as runaway protection — a held key is not a stuck key; hitting the cap
   dispatches what was recorded rather than erroring.
-- **A recorder that ignores its stop signal is force-killed after 2 s.** ffmpeg can block
-  forever opening an input device that just went away (observed 2026-08-16), and while a
-  recording is "live" the Esc tap swallows every Esc on the machine — so a stuck take must
-  never outlive its stop by more than the grace period.
+- **A recorder that ignores its stop signal is force-killed after 2 s.** `heybob-rec` answers
+  its signal from a dispatch source rather than the audio thread and stops in well under
+  100 ms, but the escalation stays: a capture blocked inside CoreAudio is still possible, and
+  while a recording is "live" the Esc tap swallows every Esc on the machine — so a stuck take
+  must never outlive its stop by more than the grace period.
 - The last recording is kept at `~/bob/state/ptt-last.wav` until the next press — it is the
   debug artifact when a transcription looks wrong (`bob dictate --stt-only` replays it).
 - **A capture whose wav stops growing for 2.5 s is declared dead on the spot** — alert,
   Basso, take cancelled — instead of letting the speaker finish a question into a dead
-  microphone. ffmpeg writes with `-flush_packets 1`, so a live mic grows the file well
-  inside a second (measured ~16 KiB at 0.5 s), and PCM grows on silence too, so a thinking
-  pause never trips it. The check runs every 0.5 s for the whole hold, not once at the
+  microphone. The recorder writes every buffer straight to the descriptor, so a live mic
+  grows the file well inside a second, and PCM grows on silence too, so a thinking pause
+  never trips it. The check runs every 0.5 s for the whole hold, not once at the
   start, because the failure has two shapes: **dead-air** (2026-08-16: AVCaptureSession
-  running, CoreAudio IO started, and still zero frames reached ffmpeg) and **stalled**
+  running, CoreAudio IO started, and still zero frames reached the recorder) and **stalled**
   (2026-09-06: 4 s of frames out of a 39 s hold, then nothing — ffmpeg ignored its SIGINT,
-  was SIGKILLed, and the 4 s fragment went to the router, which could only ask what it
-  meant). A stall names the seconds it did capture, so the speaker knows how much to repeat.
+  was SIGKILLed, and the 4 s fragment was transcribed into a sentence nobody had said).
+  Replacing ffmpeg removed the fault behind both; the check stays because a device can still
+  go away mid-take. See `recorder/README.md`. A stall names the seconds it did capture, so the speaker knows how much to repeat.
   A cancel from the health check is never downgraded by the release that follows it.
 - **Every take is logged** to `~/bob/logs/ptt.jsonl`: outcome (`dispatched` / `empty` /
-  `dead-air` / `stalled` / `cancelled` / `too-short`), hold duration, wav size and the
-  seconds of audio it holds (the two side by side are the health signal), ffmpeg exit code,
-  and the tail of ffmpeg's stderr for every failure and for any dispatched take that did
-  not exit the ordinary way (255 after a handled SIGINT). The log exists because the
+  `dead-air` / `stalled` / `cancelled` / `too-short` / `no-recorder`), hold duration, wav size and the
+  seconds of audio it holds (the two side by side are the health signal), recorder exit code,
+  and the tail of the recorder's stderr for every failure and for any dispatched take that
+  did not exit the ordinary way (0 after a handled SIGINT). The log exists because the
   2026-08-16 empty take left no evidence at all; the next one will name its cause.
 - **Scripted takes** for reproducing capture failures without a hand on the chord:
   `hs -c "heybobPtt.start()"`, then `hs -c "heybobPtt.stop(true)"` (cancel) or
@@ -84,9 +89,9 @@ cost nothing — recording follows the chord, not the sound.
 ## Configuration
 
 Top of `heybob-ptt.lua`: `PTT_CHORD` (which modifiers make the gesture — valid names are
-`fn` for the Globe key, `ctrl`, `alt`, `cmd`, `shift`), `MAX_SECONDS`, `MIN_SECONDS`. The
-recording device is the system default input (`:default`), so switching microphones needs no
-config here. After any edit: Hammerspoon menu → *Reload Config*.
+`fn` for the Globe key, `ctrl`, `alt`, `cmd`, `shift`), `MAX_SECONDS`, `MIN_SECONDS`, and
+`RECORDER` (where the capture binary lives). The recording device is the system default
+input, so switching microphones needs no config here. After any edit: Hammerspoon menu → *Reload Config*.
 
 One system-side note: the Globe key's *solo* action (emoji picker / input-source switch) is
 untouched by the chord, but if a slow chord press ever triggers it, set the key to

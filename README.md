@@ -33,9 +33,10 @@ same page lives in the repo as [`docs/voice-bridge-visual.html`](docs/voice-brid
 
 ## Setup from zero
 
-**Prerequisites:** macOS, [bun](https://bun.sh), Hammerspoon and ffmpeg (the push-to-talk entry),
-and — for the typed fallback entry — Raycast with a dictation tool (Monologue). Everything else is
-installed below.
+**Prerequisites:** macOS, [bun](https://bun.sh), Hammerspoon (the push-to-talk entry), ffmpeg
+(trimming the silence ElevenLabs leaves on its clips), the Command Line Tools `swiftc` (building
+the push-to-talk recorder), and — for the typed fallback entry — Raycast with a dictation tool
+(Monologue). Everything else is installed below.
 
 ### 1. Omnigent (the session pool)
 

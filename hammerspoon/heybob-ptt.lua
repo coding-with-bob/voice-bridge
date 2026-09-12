@@ -20,12 +20,20 @@ local MIN_SECONDS = 0.25 -- below this it was a fat-finger, not an utterance
 local KILL_GRACE = 2 -- seconds a recorder may outlive its SIGINT before SIGKILL
 local DEAD_AIR_SECONDS = 2.5 -- with -flush_packets 1 data hits disk within ~1.5s of a live mic
 local HEALTH_POLL_SECONDS = 0.5 -- how often the wav size is read while the chord is held
-local NORMAL_EXIT = 255 -- ffmpeg's exit status after a handled SIGINT; anything else is worth its stderr
-local WAV_HEADER_BYTES = 44 -- a wav of exactly this size carried no audio at all
-local WAV_BYTES_PER_SECOND = 16000 * 2 -- mono 16 kHz s16le, matching the ffmpeg arguments below
+local NORMAL_EXIT = 0 -- heybob-rec's status after a handled SIGINT; anything else is worth its stderr
+local WAV_HEADER_BYTES = 44 -- the canonical header heybob-rec writes, subtracted for the seconds count
+-- "Does this take hold any audio" must not be asked as "is it bigger than one exact
+-- header". ffmpeg's header was 78 bytes, not 44 — it inserted a LIST/INFO chunk — so the
+-- old `size <= 44` test would have waved a header-only ffmpeg take through as if it held
+-- sound. Any header we can receive sits far below this bound, real speech far above it.
+local MIN_AUDIO_BYTES = 512
+local WAV_BYTES_PER_SECOND = 16000 * 2 -- mono 16 kHz s16le, matching the recorder's output
 
 local HOME = os.getenv("HOME")
-local FFMPEG = "/opt/homebrew/bin/ffmpeg"
+-- Our own recorder, not ffmpeg: hammerspoon/recorder/README.md records the failure that
+-- forced the change — ffmpeg's avfoundation input chose its own sample format, got it
+-- wrong on roughly one take in ten, and then would not answer its SIGINT.
+local RECORDER = HOME .. "/dev/hey-bob/hammerspoon/recorder/heybob-rec"
 -- `bob`'s shebang is /usr/bin/env bun, and hs.task starts us with a minimal environment,
 -- so the verb is invoked through bun by absolute path rather than through the wrapper.
 local BUN = "/opt/homebrew/bin/bun"
@@ -56,8 +64,8 @@ local function notify(text)
 end
 
 -- One JSON line per take. This log exists because the empty-take failure left zero
--- evidence: ffmpeg's stderr and exit code were discarded, so the only artifact was
--- a 0-byte wav. Never let a failed take be silent in the log again.
+-- evidence: the recorder's stderr and exit code were discarded, so the only artifact
+-- was a 0-byte wav. Never let a failed take be silent in the log again.
 local function logTake(fields)
   fields.ts = os.date("!%Y-%m-%dT%H:%M:%SZ")
   fields.wav_bytes = hs.fs.attributes(WAV, "size") or 0
@@ -104,15 +112,16 @@ end
 
 local function dispatch(exitCode, stderrTail)
   local size = hs.fs.attributes(WAV, "size") or 0
-  if size <= WAV_HEADER_BYTES then -- a wav of header-only size means no audio ever arrived
+  if size < MIN_AUDIO_BYTES then -- header-only, or too little to be anything but a glitch
     logTake({ outcome = "empty", exit_code = exitCode, stderr = stderrTail })
     notify("recording produced no audio — check Hammerspoon's microphone permission")
     resumeQueue() -- nothing will be routed, so nothing else would lift the pause
     return
   end
-  -- A dispatched take that needed the SIGKILL (exit 9) is a take ffmpeg could not end on
-  -- its own; its stderr is the only witness to why, so keep it whenever the exit is not
-  -- the ordinary one. The 2026-09-06 stall went to the router with exit 9 and no stderr.
+  -- A dispatched take that needed the SIGKILL (exit 9) is one the recorder could not end
+  -- on its own; its stderr is the only witness to why, so keep it whenever the exit is not
+  -- the ordinary one. The 2026-09-06 stall reached the router with exit 9 and no stderr,
+  -- which is most of why it took two sittings to explain.
   logTake({ outcome = "dispatched", exit_code = exitCode, stderr = exitCode ~= NORMAL_EXIT and stderrTail or nil })
   -- Failure notifications belong to the script (mirrors raycast/heybob.sh); success
   -- needs nothing here, because the router's acknowledgement is already speech.
@@ -153,9 +162,9 @@ local function stopRecording(cancel)
     healthTimer = nil
   end
   local task = recorder
-  task:interrupt() -- SIGINT: ffmpeg finalises the wav header, then onRecorderExit fires
-  -- An ffmpeg wedged opening its input device ignores SIGINT (its graceful handler never
-  -- runs while blocked in CoreAudio), which would leave `recorder` set forever — and the
+  task:interrupt() -- SIGINT: the recorder patches the wav header, then onRecorderExit fires
+  -- A recorder wedged in CoreAudio can ignore SIGINT — ffmpeg did, because its graceful
+  -- handler never ran — which would leave `recorder` set forever, and the
   -- Esc tap swallows every Esc on the machine for as long as it is. Escalate to SIGKILL;
   -- onRecorderExit fires on a killed task too, so the state always unwinds.
   killTimer = hs.timer.doAfter(KILL_GRACE, function()
@@ -176,22 +185,18 @@ local function startRecording()
   startedAt = hs.timer.secondsSinceEpoch()
   lastWavBytes = 0
   lastGrowthAt = startedAt
-  recorder = hs.task.new(FFMPEG, onRecorderExit, {
-    "-y",
-    "-loglevel",
-    "info", -- stderr is kept in the take log now; "error" starved it of the capture diagnostics
-    "-f",
-    "avfoundation",
-    "-i",
-    ":default", -- follows the system default input device
-    "-ac",
-    "1",
-    "-ar",
-    "16000", -- mono 16 kHz PCM: Scribe's low-latency preference, and small uploads
-    "-flush_packets",
-    "1", -- every packet hits disk immediately: the dead-air check below reads file size
-    WAV,
-  })
+  -- A missing binary would otherwise be indistinguishable from a dead microphone. Name it.
+  if not hs.fs.attributes(RECORDER, "mode") then
+    logTake({ outcome = "no-recorder", exit_code = -1 })
+    notify("recorder binary missing — run hammerspoon/recorder/build.sh")
+    resumeQueue()
+    return
+  end
+  -- One argument, the destination. The recorder follows the system default input device,
+  -- converts whatever native format that device offers to 16 kHz mono 16-bit PCM (Scribe's
+  -- preference, and a small upload), and writes each buffer straight to the descriptor —
+  -- so file size stays the live health signal it was under ffmpeg's -flush_packets.
+  recorder = hs.task.new(RECORDER, onRecorderExit, { WAV })
   recorder:start()
   -- Runtime language is the owner's (the clarify_fallback_text precedent).
   alertId = hs.alert.show("🎙️ Bob figyel…", MAX_SECONDS)
@@ -203,7 +208,10 @@ local function startRecording()
   --   discovered only after speaking a whole question into it ("dead-air").
   --   2026-09-06: frames flowed for 4 s of a 39 s hold, then stopped; ffmpeg ignored its
   --   SIGINT, was SIGKILLed, and the 4 s fragment went to the router ("stalled").
-  -- With immediate flushing, a live mic grows the wav well inside a second — PCM grows on
+  -- The check outlived the recorder that caused both. It stays because a device can still
+  -- go away mid-take whoever is recording, and because heybob-rec answers its signal from
+  -- a dispatch source rather than the audio thread, so a stall can now end cleanly.
+  -- A live mic grows the wav well inside a second — PCM grows on
   -- silence too, so a thinking pause never looks like a stall. A wav that has not grown for
   -- DEAD_AIR_SECONDS means no frames are coming: say so NOW, while the speaker can retry.
   healthTimer = hs.timer.doEvery(HEALTH_POLL_SECONDS, function()
@@ -216,17 +224,17 @@ local function startRecording()
       return
     end
     if now - lastGrowthAt < DEAD_AIR_SECONDS then return end
-    if size <= WAV_HEADER_BYTES then
+    if size < MIN_AUDIO_BYTES then
       failure = "dead-air"
       stopRecording(true)
       hs.alert.show("🎙️✗ nincs hang a mikrofonból — engedd el, és próbáld újra", 4)
-      notify("dead capture: ffmpeg got no audio frames — take logged to ~/bob/logs/ptt.jsonl")
+      notify("dead capture: no audio frames arrived — take logged to ~/bob/logs/ptt.jsonl")
     else
       failure = "stalled"
       local got = audioSeconds(size)
       stopRecording(true)
       hs.alert.show(string.format("🎙️✗ a felvétel elakadt %.0f mp után — engedd el, és próbáld újra", got), 4)
-      notify(string.format("stalled capture: ffmpeg stopped receiving audio after %.1f s — take logged to ~/bob/logs/ptt.jsonl", got))
+      notify(string.format("stalled capture: audio stopped arriving after %.1f s — take logged to ~/bob/logs/ptt.jsonl", got))
     end
   end)
 end
