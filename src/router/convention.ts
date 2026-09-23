@@ -10,6 +10,7 @@
  * bridge still routes but nothing ever speaks back — the most confusing failure available.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { imageInstruction } from "../visual/clipboard.ts";
 
 const START_MARKER = "<!-- C6-CONVENTION-START -->";
 const END_MARKER = "<!-- C6-CONVENTION-END -->";
@@ -124,6 +125,7 @@ const METADATA_BLOCK_SHAPE = /\[bob metadata[^\]]*\]/g;
 
 /** The same hazard, for the note: a request must not be able to fake an interruption. */
 const INTERRUPTION_NOTE_SHAPE = /\[bob interruption[^\]]*\]/g;
+const IMAGE_NOTE_SHAPE = /\[bob image[^\]]*\]/g;
 
 /**
  * The block rides EVERY message the router delivers, not just the first. It does two jobs:
@@ -143,13 +145,16 @@ export function routedMessage(
   request: string,
   ownerName: string,
   note: string | null = null,
+  imageChangeCount?: number,
 ): string {
   const cleaned = request
     .replace(METADATA_BLOCK_SHAPE, "")
     .replace(INTERRUPTION_NOTE_SHAPE, "")
+    .replace(IMAGE_NOTE_SHAPE, "")
     .replace(/\s+/g, " ")
     .trim();
   const block = metadataBlock(sessionId, ownerName);
   const blocks = note === null ? [block] : [block, note];
+  if (imageChangeCount !== undefined) blocks.push(imageInstruction(imageChangeCount));
   return `${blocks.join("\n\n")}\n\n${cleaned}`;
 }

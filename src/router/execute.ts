@@ -148,6 +148,9 @@ export interface ExecuteDeps {
    * interrupted answer of its own.
    */
   interruptionNote?: string | null;
+  /** Visual take marker; never shown to the routing model. */
+  imageChangeCount?: number;
+  assertImageAvailable?: () => void;
 }
 
 export interface ExecutionOutcome {
@@ -168,6 +171,7 @@ export async function executeDecision(
       // marker rides along — without it the session cannot tell a spoken request from a
       // typed one, and answers the wrong medium (observed on first real use: a voice
       // question answered in markdown, in silence).
+      deps.assertImageAvailable?.();
       const posted = await deps.client.postMessage(
         decision.session_id,
         routedMessage(
@@ -175,6 +179,7 @@ export async function executeDecision(
           decision.request,
           deps.ownerName,
           deps.interruptionNote ?? null,
+          deps.imageChangeCount,
         ),
       );
       return {
@@ -193,9 +198,10 @@ export async function executeDecision(
         effort: decision.effort ?? deps.sessionEffort,
         appendSystemPrompt: deps.conventionText,
       });
+      deps.assertImageAvailable?.();
       const posted = await deps.client.postMessage(
         id,
-        routedMessage(id, decision.request, deps.ownerName),
+        routedMessage(id, decision.request, deps.ownerName, null, deps.imageChangeCount),
       );
       return { targetSessionId: id, executed: true, pendingId: posted.pendingId };
     }

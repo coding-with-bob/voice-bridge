@@ -18,12 +18,18 @@ set -uo pipefail
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 wav="${1:-}"
+image_change_count="${2:-}"
 if [ -z "$wav" ] || [ ! -f "$wav" ]; then
   osascript -e 'display notification "no recording to dispatch" with title "Hey Bob" subtitle "PTT failed" sound name "Basso"' >/dev/null 2>&1
   exit 2
 fi
 
-output=$(bob dictate "$wav" 2>&1)
+if [ -n "$image_change_count" ]; then
+  trap 'rm -f -- "$wav"' EXIT
+  output=$(bob dictate "$wav" --visual-change-count "$image_change_count" 2>&1)
+else
+  output=$(bob dictate "$wav" 2>&1)
+fi
 status=$?
 
 # The press opened a quiet window (`bob hush`); this roundtrip is where it ends. `bob route`

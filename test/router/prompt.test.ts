@@ -164,6 +164,13 @@ describe("SYSTEM_PROMPT — the discipline is stated, not implied", () => {
 });
 
 describe("buildUserPrompt", () => {
+  test("visual take hints at an image without exposing pixels or a clipboard marker", () => {
+    const prompt = buildUserPrompt(context(), "what is this?", NOW, true);
+    expect(prompt).toContain("VISUAL CONTEXT: A selected screen image accompanies this spoken request");
+    expect(prompt).toContain("what is this?");
+    expect(prompt).not.toContain("image-check");
+    expect(buildUserPrompt(context(), "what is this?", NOW)).not.toContain("VISUAL CONTEXT");
+  });
   test("puts the utterance in, verbatim and last", () => {
     const prompt = buildUserPrompt(context(), "and do the other one too", NOW);
     expect(prompt).toContain("and do the other one too");

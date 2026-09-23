@@ -5,7 +5,7 @@ const bobsay = {
   booleanOptions: ["--json", "-h", "--help", "-V", "--version"],
   valueOptions: ["--session", "--voice", "--engine"],
 };
-const bob = { ...bobsay, valueOptions: ["-n", "--count"], skipPositionals: 1 };
+const bob = { ...bobsay, valueOptions: ["-n", "--count", "--visual-change-count"], skipPositionals: 1 };
 
 describe("separatePositional — text that begins with a dash", () => {
   test("protects it, so a sentence starting with a hyphen can still be spoken", () => {
@@ -40,6 +40,11 @@ describe("separatePositional — text that begins with a dash", () => {
       "--",
       "-5 degrees",
     ]);
+  });
+
+  test("keeps the visual image marker separate from the dictate file", () => {
+    const args = ["dictate", "--visual-change-count", "42", "audio.wav"];
+    expect(separatePositional(args, bob)).toBe(args);
   });
 });
 

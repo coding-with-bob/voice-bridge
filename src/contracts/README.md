@@ -110,6 +110,15 @@ after `createSession` returns. The router therefore prefixes **every message it 
 [bob metadata — not part of the request: your session id is <id>. This request was spoken — <owner_name> may not be watching any terminal — so on top of whatever you print, speak your answer: bobsay --session <id> "<what to say>". One plain sentence when you report on work; the whole answer when the answer itself is what was asked to be heard. Speak a question out loud before you park the turn on it]
 ```
 
+A visual voice take adds a second delimited `[bob image: ...]` transport block **before**
+the spoken request. It names the selected image's general pasteboard change count and
+requires `bob image-check <count>` before the session reads the clipboard. A failed check
+means the image was replaced or lost: the session asks for a new take and never uses a
+different image. This block is stripped from user speech if forged, like the metadata and
+interruption blocks. The router model sees only a visual-context flag, never pixels or
+clipboard data; Omnigent still receives one `input_text` message. This is a clipboard
+protocol, not an atomic image attachment, so queued delivery can require recapture.
+
 `<owner_name>` is C3 configuration, not a constant: the block ships to whoever installs the bridge,
 and a session must never be handed someone else's name as fact.
 

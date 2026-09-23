@@ -203,11 +203,15 @@ on it.
 
 ### 5. Entry
 
-Two entries, one pipeline:
+Three entries, one pipeline:
 
 - **Push-to-talk (the everyday one):** [`hammerspoon/README.md`](hammerspoon/README.md) —
   hold Globe+Ctrl+Alt, speak, release. Hammerspoon records while the chord is held and hands
   the wav to `bob dictate`.
+- **Visual voice take:** Right Option+B (Raycast Hyper+B on this machine) starts recording and
+  opens a screen-region selector. Release the keys, select the region, and keep speaking.
+  Press Globe+Ctrl+Alt once to end and send the speech with the selected clipboard image.
+  See the clipboard limits in [`hammerspoon/README.md`](hammerspoon/README.md#visual-voice-takes).
 - **Typed / fallback:** [`raycast/README.md`](raycast/README.md) — the Raycast script command
   with Monologue dictation; add the script directory, assign a hotkey, done.
 
@@ -318,7 +322,8 @@ session's workspace is fixed at birth; `PATCH /v1/sessions/{id}` has no `workspa
 |---|---|
 | `bob init` | Create the state home — directories, the C6 convention file, a fully commented `defaults.yaml`. Idempotent and never overwrites; a second run is an inventory. `--home <dir>` for a home other than `$BOB_HOME`/`~/bob`, `--json`. |
 | `bob route "<utterance>"` | Decide where the utterance goes, dispatch it, speak an acknowledgement, exit. `--dry-run` decides and logs without touching the pool or the speakers; `--json` for the full decision. |
-| `bob dictate <audio-file>` | Transcribe a recording with ElevenLabs Scribe, then run the same route pipeline on the transcript — the PTT entry's second half. Silence routes nothing and exits 0. `--stt-only` prints the transcript without routing; `--dry-run` and `--json` as on `route`. Needs the `ELEVENLABS_API_KEY` with the **speech_to_text** permission enabled; `ELEVENLABS_STT_MODEL_ID` overrides the model (default `scribe_v2`). |
+| `bob dictate <audio-file>` | Transcribe a recording with ElevenLabs Scribe, then run the same route pipeline on the transcript — the PTT entry's second half. Silence routes nothing and exits 0. `--stt-only` prints the transcript without routing; `--dry-run` and `--json` as on `route`. `--visual-change-count <n>` requires the selected image to remain on the clipboard and adds its guard to the session message. Needs the `ELEVENLABS_API_KEY` with the **speech_to_text** permission enabled; `ELEVENLABS_STT_MODEL_ID` overrides the model (default `scribe_v2`). |
+| `bob image-check <change-count>` | Verify that the exact clipboard generation named by a visual request still contains an image. The destination session runs this before using the image; a changed clipboard fails closed. |
 | `bob hush` | Barge-in: kill the answer that is playing (and the queued chunks of that same answer), write the interruption record, pause the queue. Audio only — never touches a session. PTT fires it before the recorder starts. `--json`. |
 | `bob resume` | Lift the quiet window `bob hush` left standing — the PTT cancel path. `--json`. |
 | `bob doctor` | The ten platform checks. `--quick` skips the spawn smoke test; `--json` for machines. Exit 1 on any failure, 2 on broken config. |

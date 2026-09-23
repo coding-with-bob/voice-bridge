@@ -47,6 +47,7 @@ import { buildUserPrompt, SYSTEM_PROMPT } from "./prompt.ts";
 import { interruptionNote } from "./convention.ts";
 import { readLatestInterruption } from "../say/interruptions.ts";
 import { clearPauseMarker } from "../say/pause.ts";
+import { ClipboardImageError } from "../visual/clipboard.ts";
 
 /** Own-tool sessions run without approval friction, per D10. */
 export const PERMISSION_MODE = "bypassPermissions";
@@ -89,6 +90,10 @@ export interface RouteDeps {
   now?: () => Date;
   /** Decide and log, but touch neither the pool nor the speakers. */
   dryRun?: boolean;
+  /** Clipboard image marker for a visual take; the routing model sees only speech. */
+  imageChangeCount?: number;
+  /** Rechecked at the dispatch boundary, after model latency. */
+  assertImageAvailable?: () => void;
   lockOptions?: LockOptions;
   /**
    * How full a session is. Injected so a regression row can declare a candidate's fill
@@ -237,11 +242,14 @@ async function routeUnderLock(
         sessionEffort: deps.config.session_effort,
         ownerName: deps.config.owner_name,
         interruptionNote: noteForInterrupted(decision, context),
+        ...(deps.imageChangeCount === undefined ? {} : { imageChangeCount: deps.imageChangeCount }),
+        ...(deps.assertImageAvailable === undefined ? {} : { assertImageAvailable: deps.assertImageAvailable }),
       });
       executed = outcome.executed;
       targetSessionId = outcome.targetSessionId;
       pendingId = outcome.pendingId;
     } catch (error) {
+      if (error instanceof ClipboardImageError) throw error;
       // The decision was sound; delivering it was not. Same fallback, honest reason. A
       // refused compaction lands here too, and must: the request would otherwise be
       // delivered to the full context the compaction was meant to make room in.
@@ -489,7 +497,7 @@ async function decide(
     try {
       response = await deps.modelCall({
         system: SYSTEM_PROMPT,
-        user: buildUserPrompt(context, utterance, now),
+        user: buildUserPrompt(context, utterance, now, deps.imageChangeCount !== undefined),
         model: deps.config.router_model,
         timeoutMs: MODEL_TIMEOUT_MS,
       });

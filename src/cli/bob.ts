@@ -26,6 +26,7 @@ import { transcribeFile } from "../stt/scribe.ts";
 import { separatePositional } from "./argv.ts";
 import { runCompactWatch } from "../router/compact-watch.ts";
 import { COMPACT_WATCH_COMMAND } from "../router/compact-watch-spawn.ts";
+import { checkImageClipboard, parseImageChangeCount } from "../visual/clipboard.ts";
 
 const program = new Command();
 
@@ -74,8 +75,9 @@ program
   .option("--json", "emit transcript and decision as JSON")
   .option("--dry-run", "transcribe and decide, but touch neither the pool nor the speakers")
   .option("--stt-only", "transcribe and print, without routing")
+  .option("--visual-change-count <count>", "require this captured clipboard image before routing")
   .action(
-    async (audioFile: string, options: { json?: boolean; dryRun?: boolean; sttOnly?: boolean }) => {
+    async (audioFile: string, options: { json?: boolean; dryRun?: boolean; sttOnly?: boolean; visualChangeCount?: string }) => {
       // Whatever happens below, the quiet window `bob hush` opened at the press ends when
       // this roundtrip does. `route` lifts it after the ack, but a take that transcribes to
       // silence never reaches `route` — and a 0.88s press then muted the queue for the
@@ -91,6 +93,9 @@ program
       };
 
       try {
+        const imageChangeCount = options.visualChangeCount === undefined
+          ? undefined : parseImageChangeCount(options.visualChangeCount);
+        if (imageChangeCount !== undefined) checkImageClipboard(imageChangeCount);
         const apiKey = await resolveApiKey({});
         if (apiKey === null) {
           throw new ConfigError(
@@ -119,7 +124,8 @@ program
           return;
         }
 
-        const result = await runRoute(transcript.text, options.dryRun === true);
+        if (imageChangeCount !== undefined) checkImageClipboard(imageChangeCount);
+        const result = await runRoute(transcript.text, options.dryRun === true, imageChangeCount);
         if (options.json) console.log(JSON.stringify({ transcript, route: result }, null, 2));
         else {
           console.log(`heard: ${transcript.text}`);
@@ -135,7 +141,7 @@ program
   );
 
 /** The one route pipeline both entries share: `route` gets text, `dictate` gets audio. */
-async function runRoute(utterance: string, dryRun: boolean): Promise<RouteResult> {
+async function runRoute(utterance: string, dryRun: boolean, imageChangeCount?: number): Promise<RouteResult> {
   const { config, paths } = loadConfig();
   return route(utterance, {
     client: new OmnigentClient({ baseUrl: config.omnigent_url }),
@@ -161,8 +167,24 @@ async function runRoute(utterance: string, dryRun: boolean): Promise<RouteResult
       });
     },
     ...(dryRun ? { dryRun: true } : {}),
+    ...(imageChangeCount === undefined ? {} : { imageChangeCount }),
+    ...(imageChangeCount === undefined ? {} : { assertImageAvailable: () => checkImageClipboard(imageChangeCount) }),
   });
 }
+
+program
+  .command("image-check")
+  .description("verify that a visual take's selected image is still on the clipboard")
+  .argument("<change-count>", "pasteboard generation included in the visual request")
+  .action((value: string) => {
+    try {
+      checkImageClipboard(parseImageChangeCount(value));
+      console.log("Selected image is still on the clipboard.");
+    } catch (error) {
+      console.error(`bob image-check: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(1);
+    }
+  });
 
 /**
  * Machinery, not a verb anyone types — hence hidden. `bob route` spawns this detached after
@@ -338,7 +360,7 @@ await program.parseAsync(
   separatePositional(process.argv.slice(2), {
     booleanOptions: ["--json", "--dry-run", "--quick", "--stt-only", "--spoken", "--decisions",
                      "--gc", "--reachbacks", "-h", "--help", "-V", "--version"],
-    valueOptions: ["-n", "--count", "--home"],
+    valueOptions: ["-n", "--count", "--home", "--visual-change-count"],
     skipPositionals: 1,
   }),
   { from: "user" },

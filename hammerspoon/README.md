@@ -36,6 +36,10 @@ key, pauses are free.
    spawns captures under Hammerspoon's identity — the grant belongs to the parent process,
    not to the binary, which is why rebuilding the recorder never re-prompts). Enable
    *Launch Hammerspoon at login* in its preferences.
+   Visual takes additionally need **Screen Recording** for Hammerspoon. The first explicit
+   Right Option+B press requests this grant and stops before recording if it is absent.
+   Grant it in System Settings → Privacy & Security → Screen & System Audio Recording,
+   then restart Hammerspoon if macOS asks.
 5. The ElevenLabs key in the Keychain must carry the **speech_to_text** permission — a scoped
    key minted for TTS alone gets a loud 401 naming exactly this. Fix it in the ElevenLabs
    dashboard (API Keys → edit → enable Speech to Text), no code change needed.
@@ -85,6 +89,35 @@ cost nothing — recording follows the chord, not the sound.
   `heybobPtt.stop(false)` (release). Freezing the recorder mid-take with
   `kill -STOP $(hs -c "print(heybobPtt.pid())")` reproduces the stall exactly as observed
   (exit 9, SIGINT ignored) and is how the watchdog was verified.
+
+## Visual voice takes
+
+On this machine Raycast maps **right Option** to Hyper (Ctrl+Alt+Cmd+Shift). Press
+**right Option+B** to start the microphone and the macOS region selector. Release the
+keys, drag a region, and continue speaking. The image is frozen when the selection
+finishes. An on-screen alert confirms that the image is ready. Press the original
+**Globe+Ctrl+Alt** chord once to stop and route the take. Its release is ignored, so
+it cannot start an accidental audio-only take. Esc cancels the whole take. Ending
+before selecting a region also cancels it; no text-only request is sent.
+
+The selected image is placed on the general macOS clipboard by `screencapture -i -c`.
+The route model sees only the transcript and a flag that an image exists; image pixels
+never enter the router prompt or Hey Bob's logs. Before and after transcription and
+at dispatch, `bob dictate` checks the clipboard generation and image presence. The
+destination session receives a delimited transport note telling it to run
+`bob image-check <count>` **before inspecting the clipboard**. If another copy or a
+later visual take replaced the image while its message was queued, that check fails
+and the session must ask for a fresh take. This is a protocol check, not an atomic
+image attachment: a session that ignores the note, or a clipboard change between its
+check and image read, remains a limitation of this first version. A canceled take
+clears its own image only if the clipboard still holds that image; it never clears
+something the user copied afterwards. A successful image stays on the clipboard
+until replaced.
+
+Visual takes create a separate temporary WAV for each recording; the dispatch script
+removes it after `bob dictate` exits. Screenshots are not written to Hey Bob files.
+macOS clipboard managers, the destination session's own tools, and provider transcript
+retention are outside this guarantee.
 
 ## Configuration
 

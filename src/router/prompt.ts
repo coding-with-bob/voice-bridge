@@ -73,7 +73,7 @@ Rules that hold in every branch:
   - "follow-up" — the utterance only means anything inside the conversation already there. It refers back ("and the other one too", "yes, do it", "no, the second one"), asks about what just happened ("why did it skip that one?"), or continues that exchange's subject.
   Each candidate's line says how full its context is. That number changes nothing about WHERE the request goes — decide that first, on the list above — but a session near full may be started fresh or compacted before the request reaches it, and "request_kind" is what decides which. When you are genuinely unsure, answer "follow-up": being wrong that way costs a pause, and being wrong the other way costs an answer to a question nobody asked.`;
 
-export function buildUserPrompt(context: RoutingContext, utterance: string, now: Date): string {
+export function buildUserPrompt(context: RoutingContext, utterance: string, now: Date, visual = false): string {
   return [
     `NOW: ${now.toISOString()}`,
     `FOLLOW-UP WINDOW: ${context.followup_window_min} minutes`,
@@ -107,6 +107,7 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
     'utterance names one of these instead, in which case put it in "model":',
     context.session_models.map((name) => `- ${name}`).join("\n"),
     "",
+    ...(visual ? ["VISUAL CONTEXT: A selected screen image accompanies this spoken request. The destination session can inspect it; you cannot see its pixels. Route image referents using the spoken context.", ""] : []),
     "UTTERANCE:",
     utterance,
   ].join("\n");
