@@ -168,7 +168,7 @@ async function runRoute(utterance: string, dryRun: boolean, imageChangeCount?: n
     },
     ...(dryRun ? { dryRun: true } : {}),
     ...(imageChangeCount === undefined ? {} : { imageChangeCount }),
-    ...(imageChangeCount === undefined ? {} : { assertImageAvailable: () => checkImageClipboard(imageChangeCount) }),
+    assertImageAvailable: checkImageClipboard,
   });
 }
 

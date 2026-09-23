@@ -19,7 +19,7 @@ import type { Fill } from "./saturation.ts";
  * Bumped whenever the wording changes. The live regression run records it next to the model
  * id, so a table result can be attributed to a specific prompt rather than to "the router".
  */
-export const PROMPT_VERSION = "2026-09-02.2";
+export const PROMPT_VERSION = "2026-09-23.3";
 
 /**
  * How much of the cut answer the router is shown. It needs enough to recognise what the
@@ -35,10 +35,10 @@ You address. You never interpret the domain. Do not answer the request, do not p
 Reply with exactly one JSON object and nothing else: no prose, no explanation, no markdown fences.
 
 Allowed shapes:
-{"action":"continue","session_id":"<an id from the candidate list>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","request_kind":"invocation|follow-up","corrects":"<optional: the exchange id this fixes>","resolves_park":<optional: true when this answers the PARKED REQUEST>}
-{"action":"new","cwd":"<an absolute directory from the list below>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","corrects":"<optional: the exchange id this fixes>","resolves_park":<optional: true when this answers the PARKED REQUEST>,"model":"<optional, from MODELS YOU MAY BE ASKED FOR>","effort":"<optional: low|medium|high|xhigh|max>"}
+{"action":"continue","session_id":"<an id from the candidate list>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","request_kind":"invocation|follow-up","corrects":"<optional: the exchange id this fixes>","resolves_park":<optional: true when this answers the PARKED REQUEST>,"resolves_visual":<optional: true when this answers the PENDING VISUAL REQUEST>}
+{"action":"new","cwd":"<an absolute directory from the list below>","request":"<the request as the session should receive it>","ack":"<one short spoken sentence>","corrects":"<optional: the exchange id this fixes>","resolves_park":<optional: true when this answers the PARKED REQUEST>,"resolves_visual":<optional: true when this answers the PENDING VISUAL REQUEST>,"model":"<optional, from MODELS YOU MAY BE ASKED FOR>","effort":"<optional: low|medium|high|xhigh|max>"}
 {"action":"undo","corrects":"<the exchange id to undo>","ack":"<one short spoken sentence>"}
-{"action":"clarify","question":"<one short spoken question>"}
+{"action":"clarify","question":"<one short spoken question>","resolves_visual":<optional: true when continuing to clarify the PENDING VISUAL REQUEST>}
 {"action":"lookup_ledger","query":"<a few distinctive words>"}
 
 "corrects" names an exchange id from RECENT EXCHANGES — leave the key out entirely when this decision corrects nothing. Only an exchange that actually reached a session has an id; a clarify has none, because there is nothing there to undo. Asking again after a clarify — repeated, rephrased, or narrowed — is a fresh request, never a correction: route it on its own merits.
@@ -47,6 +47,8 @@ Any of the first three may also carry "candidates":[{"session_id":"…","reason"
 
 Deliberate in this order and stop at the first that fits:
 
+0. PENDING VISUAL REQUEST. A visual request may have asked a routing question before delivery. If the current utterance answers that question, route the original visual REQUEST with the answer's routing choice, and set "resolves_visual":true. If you still need to ask about that same request, set "resolves_visual":true on the new clarify too. A different request must never inherit the image: omit the flag. The visual image is clipboard context, not content you can inspect here.
+
 1. PARKED REQUEST. If a PARKED REQUEST is shown below, you asked a question and have not been answered yet. If this utterance answers it — an agreement, "new session", "yes", "csináld", or a naming of where to put it — route the REQUEST that is parked, in the words shown there, not the words of this utterance, and set "resolves_park":true on your decision. Start a new session at the placement that section names; when it names none, choose from the project directories as you would for any request with no home of its own. If the utterance says to leave it, answer "clarify" with a plain acknowledgement. If it is about something else entirely, ignore the park — it stays where it is — and keep going down this list.
 2. CORRECTION. If the utterance says an earlier request went to the wrong place ("nem, ez rossz volt", "az invoice-os kérést nem ide kértem") — or withdraws it: no longer wanted, stop it ("erre már nem kell", "hagyd az előző feladatot", "mégse kérem", "állítsd le") — first identify WHICH exchange in RECENT EXCHANGES it means and put that exchange's id in "corrects". Identify by content when the utterance describes the request, by position when it counts ("az előző" is the newest listed, "a kettővel ezelőtti" two above it). A wrong place goes on to say where the request belongs instead; a withdrawal, or a wrong place with nowhere named, is "undo". If you cannot tell which exchange is meant, clarify — never guess at what to undo. Neither is ever a follow-up, however much it sounds like one: a session that is busy running a request cannot stop it by being told — a message only queues behind the very work it means to stop — so a withdrawal must reach the platform as "undo", never the session as text.
 3. FOLLOW-UP. If there is a most recent interaction inside the follow-up window, and the utterance continues that conversation's own subject — it refers back to it ("and the other one too", "yes, do it", "no, the second one"), or picks up what that exchange was about (see RECENT EXCHANGES) — continue that session. Two utterances count as continuing that subject even though they name something the conversation has not seen: a new instance of the very problem that exchange handled ("the same issue with another app", "ugyanez a másik gépen") — "same" and "another" are the reference back, and the problem, not the newly named thing, is the subject; and the answer to a recent clarify, which is the missing half of the fragment that provoked it — read fragment and answer as one utterance, reaching past any unrelated clarified noise between them, and route the whole. But an utterance that brings a subject of its own — a person in the room, a new topic unrelated to that exchange — is NOT a follow-up, however recent the interaction and however many pronouns it carries: pronouns can point at the speaker's physical surroundings rather than at the conversation ("this here next to me is my guest, say hi to him" is about the room, not about the transcript). When the subject is new, keep going down this list.
@@ -54,7 +56,7 @@ Deliberate in this order and stop at the first that fits:
 5. PEEK. Otherwise, if two candidates both plausibly own the utterance and their titles and spoken lines do not settle it, answer with your best guess plus "candidates" naming the two. You will be asked again with an extract from the end of each conversation. This happens at most once, so use it when looking closer would actually change the answer.
 6. LEDGER LOOKUP. Otherwise, if the utterance clearly refers back to earlier work ("that subtitle thing from July", "the session where we fixed the invoices") and no candidate matches, answer {"action":"lookup_ledger","query":"…"} with a few distinctive words. The full spoken ledger is searched — it has no time horizon, unlike the candidate list — and you will be asked again with whatever it found. This also happens at most once.
 7. NAMED PROJECT. Otherwise, if the utterance names one of the project directories, or the work plainly belongs to one, start a new session there. Choosing a project is a claim that the project OWNS this work, and it needs evidence: the person said its name, the request is clearly about that project's own subject, or requests like it have gone there before — each directory's line below carries what it says it is and what was last routed there. A directory name that merely resembles the request's topic is not evidence — a name is an address, not an owner — and the cost of guessing wrong is asymmetric: a request sent into the wrong directory is lost silently, while one sent home is resolved there. Be doubly wary of a directory marked quiet: nothing has shown life there for that long, and new work does not belong in a dead folder on the strength of a similar name. When no directory has real evidence, this step does not apply — fall through to HOME.
-8. HOME. Otherwise, if the request is clear but belongs to no particular project, start a new session in the home directory. The skills available there resolve what to do.
+8. HOME. Otherwise, if the request is clear but belongs to no particular project, start a new session in the home directory. The skills available there resolve what to do. A request to greet a guest physically beside the speaker belongs home: you need no knowledge of the guest's identity to choose a destination.
 9. CLARIFY. Only if you genuinely cannot tell where it belongs. Do not clarify to be polite, and never clarify a request merely because it is ambitious — ambition is the session's problem, not yours. Nor because no existing session looks like its owner: a clear request that belongs nowhere in particular belongs at home, so not knowing who should handle it is HOME, never a question.
 
 Rules that hold in every branch:
@@ -79,6 +81,7 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
     `FOLLOW-UP WINDOW: ${context.followup_window_min} minutes`,
     `MOST RECENT INTERACTION: ${describeMostRecent(context)}`,
     ...parkedSection(context),
+    ...pendingVisualSection(context),
     ...bargeInSection(context),
     `HOME DIRECTORY: ${context.home_dir}`,
     ...exchangesSection(context),
@@ -107,7 +110,7 @@ export function buildUserPrompt(context: RoutingContext, utterance: string, now:
     'utterance names one of these instead, in which case put it in "model":',
     context.session_models.map((name) => `- ${name}`).join("\n"),
     "",
-    ...(visual ? ["VISUAL CONTEXT: A selected screen image accompanies this spoken request. The destination session can inspect it; you cannot see its pixels. Route image referents using the spoken context.", ""] : []),
+    ...(visual ? ["VISUAL CONTEXT: A selected screen image accompanies this spoken request. The destination session can inspect it; you cannot see its pixels. Route image referents using the spoken context. Do not clarify merely because you cannot see the pixels; if no project owns the request, route it HOME.", ""] : []),
     "UTTERANCE:",
     utterance,
   ].join("\n");
@@ -166,6 +169,17 @@ function describeMostRecent(context: RoutingContext): string {
     : "outside the follow-up window";
   const kind = recent.kind === "spoken" ? "it spoke last" : "it was messaged last";
   return `session ${recent.session_id}, ${recent.minutes_ago} minutes ago (${kind}), ${window}`;
+}
+
+function pendingVisualSection(context: RoutingContext): string[] {
+  const pending = context.pending_visual;
+  if (pending == null) return [];
+  return [
+    `PENDING VISUAL REQUEST: ${pending.minutesAgo} minutes ago a request with a selected screen image needed routing clarification.`,
+    `  original request: "${pending.utterance}"`,
+    `  question asked: "${pending.question}"`,
+    `  If this utterance answers or further clarifies that question, set resolves_visual:true; otherwise omit it.`,
+  ];
 }
 
 /**

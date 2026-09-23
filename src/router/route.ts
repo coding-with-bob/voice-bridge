@@ -93,7 +93,7 @@ export interface RouteDeps {
   /** Clipboard image marker for a visual take; the routing model sees only speech. */
   imageChangeCount?: number;
   /** Rechecked at the dispatch boundary, after model latency. */
-  assertImageAvailable?: () => void;
+  assertImageAvailable?: (changeCount: number) => void;
   lockOptions?: LockOptions;
   /**
    * How full a session is. Injected so a regression row can declare a candidate's fill
@@ -151,7 +151,11 @@ async function routeUnderLock(
   now: () => Date,
 ): Promise<RouteResult> {
   const { context: baseContext, sessions, decisions } = await gatherContext(deps, now());
-  const attempt = await decide(utterance, baseContext, sessions, deps, now());
+  // A new visual capture supersedes any older unanswered visual clarification. Showing
+  // both would let the model pair the old request text with the new clipboard image.
+  const routingContext = deps.imageChangeCount === undefined
+    ? baseContext : { ...baseContext, pending_visual: null };
+  const attempt = await decide(utterance, routingContext, sessions, deps, now());
   const context = attempt.context;
 
   let decision = attempt.decision;
@@ -159,6 +163,13 @@ async function routeUnderLock(
   // a failed dispatch all replace `decision` in place, and each replacement destroys the
   // field the branch turned on — so the log would otherwise be unable to say why.
   const asRouted = attempt.decision;
+  const inheritedVisual =
+    deps.imageChangeCount === undefined &&
+    (asRouted.action === "new" || asRouted.action === "continue" || asRouted.action === "clarify") &&
+    asRouted.resolves_visual === true
+      ? baseContext.pending_visual ?? null
+      : null;
+  const effectiveImageChangeCount = deps.imageChangeCount ?? inheritedVisual?.changeCount;
   let fallback = attempt.fallbackReason !== undefined;
   let fallbackReason = attempt.fallbackReason;
   let executed = false;
@@ -242,8 +253,9 @@ async function routeUnderLock(
         sessionEffort: deps.config.session_effort,
         ownerName: deps.config.owner_name,
         interruptionNote: noteForInterrupted(decision, context),
-        ...(deps.imageChangeCount === undefined ? {} : { imageChangeCount: deps.imageChangeCount }),
-        ...(deps.assertImageAvailable === undefined ? {} : { assertImageAvailable: deps.assertImageAvailable }),
+        ...(effectiveImageChangeCount === undefined ? {} : { imageChangeCount: effectiveImageChangeCount }),
+        ...(effectiveImageChangeCount === undefined || deps.assertImageAvailable === undefined
+          ? {} : { assertImageAvailable: () => deps.assertImageAvailable!(effectiveImageChangeCount) }),
       });
       executed = outcome.executed;
       targetSessionId = outcome.targetSessionId;
@@ -272,8 +284,9 @@ async function routeUnderLock(
       ? context.parked.ts
       : null;
 
+  const entryTs = now().toISOString();
   const entry: DecisionLogEntry = {
-    ts: now().toISOString(),
+    ts: entryTs,
     utterance,
     context_digest: context.digest,
     decision,
@@ -281,6 +294,13 @@ async function routeUnderLock(
     model: deps.config.router_model,
     target_session_id: targetSessionId,
     executed,
+    ...(effectiveImageChangeCount === undefined ? {} : {
+      visual: {
+        change_count: effectiveImageChangeCount,
+        origin_ts: inheritedVisual?.originTs ?? entryTs,
+      },
+    }),
+    ...(executed && inheritedVisual !== null ? { resolves_visual: inheritedVisual.originTs } : {}),
     pending_id: pendingId,
     ...(executed ? { target_status_at_dispatch: targetStatusAtDispatch(decision, context) } : {}),
     ...(repair === null

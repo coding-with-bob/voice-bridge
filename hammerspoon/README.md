@@ -105,7 +105,11 @@ The route model sees only the transcript and a flag that an image exists; image 
 never enter the router prompt or Hey Bob's logs. Before and after transcription and
 at dispatch, `bob dictate` checks the clipboard generation and image presence. The
 destination session receives a delimited transport note telling it to run
-`bob image-check <count>` **before inspecting the clipboard**. If another copy or a
+`bob image-check <count>`, **inspect the clipboard image first**, and then follow the
+spoken instruction. A request that needs routing clarification keeps its image marker
+through the answer and any further clarification; unrelated speech does not inherit it.
+The pending request expires with the follow-up window, and a newer visual capture
+supersedes it. If another copy or a
 later visual take replaced the image while its message was queued, that check fails
 and the session must ask for a fresh take. This is a protocol check, not an atomic
 image attachment: a session that ignores the note, or a clipboard change between its
@@ -116,6 +120,7 @@ until replaced.
 
 Visual takes create a separate temporary WAV for each recording; the dispatch script
 removes it after `bob dictate` exits. Screenshots are not written to Hey Bob files.
+The PTT log records each take's mode and clipboard generation, never image pixels.
 macOS clipboard managers, the destination session's own tools, and provider transcript
 retention are outside this guarantee.
 

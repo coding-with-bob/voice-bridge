@@ -13,6 +13,7 @@ import { DEFAULT_CONFIG } from "../../src/contracts/config.ts";
 import type { PoolSession } from "../../src/omnigent/parse.ts";
 import type { ModelCall } from "../../src/router/model.ts";
 import type { CreateSessionOptions } from "../../src/omnigent/client.ts";
+import { ClipboardImageError } from "../../src/visual/clipboard.ts";
 
 let home: string;
 let workspace: string;
@@ -99,6 +100,115 @@ function harness(overrides: Partial<RouteDeps> = {}) {
 }
 
 const logOf = () => readDecisionEntries(pathsFor(home).decisionLog, {});
+
+describe("visual request across routing clarification", () => {
+  test("the marker survives two clarifications and reaches only the answered request", async () => {
+    let clock = NOW;
+    const answers = [
+      { action: "clarify", question: "Which session should receive the image text?" },
+      { action: "clarify", question: "New session?", resolves_visual: true },
+      { action: "new", cwd: workspace, request: "Read the text in the image", ack: "New session: project.", resolves_visual: true },
+      { action: "new", cwd: workspace, request: "Unrelated task", ack: "New session: project." },
+    ];
+    const checked: number[] = [];
+    let prompt = "";
+    const h = harness({
+      imageChangeCount: 42,
+      assertImageAvailable: (count) => { checked.push(count); },
+      now: () => clock,
+      modelCall: async (input) => {
+        prompt = input.user;
+        return { raw: JSON.stringify(answers.shift()), latencyMs: 1 };
+      },
+    });
+    await route("Read this text in the selected image", h.deps);
+    expect(logOf().at(-1)?.visual?.change_count).toBe(42);
+    expect(h.messages).toHaveLength(0);
+
+    h.deps.imageChangeCount = undefined;
+    clock = new Date(clock.getTime() + 60_000);
+    await route("individuat", h.deps);
+    expect(prompt).toContain("PENDING VISUAL REQUEST");
+    expect(logOf().at(-1)?.visual?.origin_ts).toBe(logOf()[0]!.ts);
+
+    clock = new Date(clock.getTime() + 60_000);
+    await route("I said start a new session", h.deps);
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]!.text).toContain("bob image-check 42");
+    expect(h.messages[0]!.text).toContain("then inspect the image on the clipboard");
+    expect(logOf().at(-1)?.resolves_visual).toBe(logOf()[0]!.ts);
+    expect(checked).toEqual([42]);
+
+    clock = new Date(clock.getTime() + 60_000);
+    await route("Unrelated task", h.deps);
+    expect(prompt).not.toContain("PENDING VISUAL REQUEST");
+    expect(h.messages[1]!.text).not.toContain("[bob image:");
+  });
+
+  test("a replaced image blocks a clarified dispatch", async () => {
+    let clock = NOW;
+    const answers = [
+      { action: "clarify", question: "Which session?" },
+      { action: "continue", session_id: "s1", request: "Read the image text", ack: "Sent to session.", resolves_visual: true },
+    ];
+    const h = harness({
+      imageChangeCount: 42,
+      now: () => clock,
+      modelCall: async () => ({ raw: JSON.stringify(answers.shift()), latencyMs: 1 }),
+      assertImageAvailable: () => { throw new ClipboardImageError("image replaced"); },
+    });
+    await route("Read the image text", h.deps);
+    h.deps.imageChangeCount = undefined;
+    clock = new Date(clock.getTime() + 60_000);
+    await expect(route("start in that session", h.deps)).rejects.toThrow(ClipboardImageError);
+    expect(h.messages).toEqual([]);
+  });
+
+  test("unrelated speech while a visual clarification stands carries no image", async () => {
+    let clock = NOW;
+    const answers = [
+      { action: "clarify", question: "Which session?" },
+      { action: "new", cwd: workspace, request: "Check tomorrow's calendar", ack: "New session: project." },
+    ];
+    const h = harness({
+      imageChangeCount: 42,
+      now: () => clock,
+      modelCall: async () => ({ raw: JSON.stringify(answers.shift()), latencyMs: 1 }),
+    });
+    await route("Read this image text", h.deps);
+    h.deps.imageChangeCount = undefined;
+    clock = new Date(clock.getTime() + 60_000);
+    await route("Check tomorrow's calendar", h.deps);
+    expect(h.messages).toHaveLength(1);
+    expect(h.messages[0]!.text).not.toContain("[bob image:");
+    expect(logOf().at(-1)?.visual).toBeUndefined();
+  });
+
+  test("a fresh visual capture hides an older pending request from the router", async () => {
+    let clock = NOW;
+    let seenPrompt = "";
+    const answers = [
+      { action: "clarify", question: "Which session?" },
+      { action: "new", cwd: workspace, request: "Describe the new diagram", ack: "New session: project." },
+    ];
+    const h = harness({
+      imageChangeCount: 42,
+      now: () => clock,
+      modelCall: async (input) => {
+        seenPrompt = input.user;
+        return { raw: JSON.stringify(answers.shift()), latencyMs: 1 };
+      },
+    });
+    await route("Read this image text", h.deps);
+    clock = new Date(clock.getTime() + 60_000);
+    h.deps.imageChangeCount = 43;
+    await route("Describe the new diagram", h.deps);
+    expect(seenPrompt).not.toContain("PENDING VISUAL REQUEST");
+    expect(h.messages[0]!.text).toContain("bob image-check 43");
+    expect(h.messages[0]!.text).toContain("Describe the new diagram");
+    expect(h.messages[0]!.text).not.toContain("Read this image text");
+  });
+});
 
 describe("route — continue", () => {
   test("delivers the request and speaks the ack", async () => {

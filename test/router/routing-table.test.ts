@@ -75,6 +75,12 @@ function assertRow(testCase: RoutingCase, outcome: RunOutcome, live: boolean): v
     expect(result.correction?.of_ts ?? null).toBe(testCase.expect.corrects);
   }
 
+  if (testCase.expect.image_change_count !== undefined) {
+    expect(outcome.messages).toHaveLength(1);
+    expect(outcome.messages[0]!.text).toContain(`bob image-check ${testCase.expect.image_change_count}`);
+    expect(outcome.messages[0]!.text).toContain("then inspect the image on the clipboard");
+  }
+
   if (testCase.expect.reachback !== undefined) {
     expect(result.reachback).toBe(testCase.expect.reachback);
   }

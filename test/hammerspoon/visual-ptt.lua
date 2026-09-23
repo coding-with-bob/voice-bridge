@@ -6,6 +6,7 @@ local now = 100
 local originalRemove = os.remove
 local originalOpen = io.open
 local pending = {}
+local logged = {}
 os.remove = function() return true end
 io.open = function(path, mode)
   if path:match("/bob/logs/ptt%.jsonl$") then
@@ -45,7 +46,7 @@ hs = {
   end },
   notify = { new = function() return { send = function() end } end },
   alert = { show = function() return 1 end, closeSpecific = function() end },
-  json = { encode = function() return "{}" end },
+  json = { encode = function(fields) table.insert(logged, fields); return "{}" end },
   execute = function() end,
   pasteboard = {
     changeCount = function() return imageCount end,
@@ -98,6 +99,7 @@ taps[1](event(nil, ptt))
 flush()
 assert(count("/bin/bash") == 1)
 assert(latest("/bin/bash").args[3] == "11")
+assert(logged[#logged].mode == "visual" and logged[#logged].image_change_count == 11)
 taps[1](event(nil, ptt))
 assert(count("/bin/bash") == 1)
 taps[1](event(nil, release))
@@ -136,6 +138,7 @@ taps[1](event(nil, release))
 flush()
 assert(count("/bin/bash") == audioBefore + 1)
 assert(latest("/bin/bash").args[3] == nil)
+assert(logged[#logged].mode == "audio")
 
 -- A canceled selector's late callback cannot attach its image to a new take.
 imageReady = false

@@ -62,6 +62,7 @@ local visualTriggerHeld = false
 local inhibitPttUntilRelease = false
 local stopRecording
 local stopRequested = false
+local activeImageCount = nil
 
 local function clearOwnImage()
   if visualTake and visualTake.imageCount
@@ -85,6 +86,10 @@ end
 -- was a 0-byte wav. Never let a failed take be silent in the log again.
 local function logTake(fields)
   fields.ts = os.date("!%Y-%m-%dT%H:%M:%SZ")
+  fields.mode = fields.mode or (recordingVisual and "visual" or "audio")
+  if fields.mode == "visual" and activeImageCount then
+    fields.image_change_count = activeImageCount
+  end
   fields.wav_bytes = hs.fs.attributes(activeWav, "size") or 0
   -- audio_seconds next to held_seconds is the health signal in one glance: the 2026-09-06
   -- stall (39 s held, 4 s of audio) hid in plain sight until someone divided the two.
@@ -206,7 +211,7 @@ local function onRecorderExit(exitCode, _, stdErr)
   stopUi()
   if recordingVisual and not stopRequested and not wasCancelled then
     cancelVisual("Recorder stopped unexpectedly — visual take discarded")
-    logTake({ outcome = "recorder-exit", exit_code = exitCode, stderr = stderrTail })
+    logTake({ outcome = "recorder-exit", mode = "visual", exit_code = exitCode, stderr = stderrTail })
     os.remove(activeWav)
     recordingVisual = false
     return
@@ -215,7 +220,7 @@ local function onRecorderExit(exitCode, _, stdErr)
     local wasVisual = recordingVisual
     if wasVisual then clearOwnImage() end
     if recordingVisual then discardVisualSelection() end
-    logTake({ outcome = failure or "cancelled", exit_code = exitCode, stderr = failure and stderrTail or nil })
+    logTake({ outcome = failure or "cancelled", mode = wasVisual and "visual" or "audio", exit_code = exitCode, stderr = failure and stderrTail or nil })
     resumeQueue()
     if wasVisual then os.remove(activeWav) end
     recordingVisual = false
@@ -225,7 +230,7 @@ local function onRecorderExit(exitCode, _, stdErr)
     local wasVisual = recordingVisual
     if wasVisual then clearOwnImage() end
     if recordingVisual then discardVisualSelection() end
-    logTake({ outcome = "too-short", exit_code = exitCode })
+    logTake({ outcome = "too-short", mode = wasVisual and "visual" or "audio", exit_code = exitCode })
     resumeQueue()
     if wasVisual then os.remove(activeWav) end
     recordingVisual = false
@@ -278,6 +283,7 @@ local function startRecording(isVisual)
   hs.fs.mkdir(HOME .. "/bob/logs")
   hushPlayback() -- PTT is the barge-in: no second shortcut, no waiting on the answer
   recordingVisual = isVisual == true
+  activeImageCount = nil
   activeWav = recordingVisual
     and (HOME .. "/bob/state/ptt-visual-" .. tostring(math.floor(hs.timer.secondsSinceEpoch() * 1000)) .. ".wav")
     or WAV
@@ -404,6 +410,7 @@ local function startVisual()
       return
     end
     take.imageCount = after
+    activeImageCount = after
     hs.alert.show("Image ready — keep speaking, then press Globe+Ctrl+Alt", 3)
     if take.recorderDone then
       finishVisualIfReady(take.exitCode, take.stderrTail)

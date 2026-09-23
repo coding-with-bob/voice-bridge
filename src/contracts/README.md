@@ -119,6 +119,14 @@ interruption blocks. The router model sees only a visual-context flag, never pix
 clipboard data; Omnigent still receives one `input_text` message. This is a clipboard
 protocol, not an atomic image attachment, so queued delivery can require recapture.
 
+A visual request that clarifies before dispatch records only the clipboard generation and
+its original decision-log timestamp. The next router call derives that pending request
+from the log. The router marks an answer with `resolves_visual`; another clarification
+of that same request carries the original marker forward, and a dispatch consumes it by
+recording the origin timestamp. An unrelated request does not receive the image. The
+follow-up window bounds the pending request, and a newer visual capture supersedes it.
+Clipboard validity is rechecked at the eventual dispatch boundary.
+
 `<owner_name>` is C3 configuration, not a constant: the block ships to whoever installs the bridge,
 and a session must never be handed someone else's name as fact.
 

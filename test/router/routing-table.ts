@@ -85,6 +85,8 @@ export interface RoutingExpectation {
   requestExcludes?: string[];
   /** The decision-log ts of the dispatch the correction must resolve to. */
   corrects?: string;
+  /** The actual destination message must carry this image marker, not merely the request text. */
+  image_change_count?: number;
 }
 
 export interface RoutingCase {
@@ -655,6 +657,33 @@ export const ROUTING_TABLE: RoutingCase[] = [
       { action: "new", cwd: "HOME_DIR", request: "what is on my calendar for tomorrow?", ack: "ok" },
     ],
     expect: { action: "new", cwd: "HOME_DIR" },
+  },
+  {
+    name: "answering a visual routing clarification carries the original clipboard image",
+    sessions: [],
+    decisions: [{
+      ts: new Date(NOW.getTime() - 60_000).toISOString(),
+      utterance: "So please, read this text, what you find on the image",
+      context_digest: "0 candidates",
+      decision: { action: "clarify", question: "Which session should receive the text in the image, or should I start a new one?" },
+      visual: {
+        change_count: 4242,
+        origin_ts: new Date(NOW.getTime() - 60_000).toISOString(),
+      },
+      latency_ms: 100,
+      model: "claude-opus-5",
+      target_session_id: null,
+      executed: false,
+      reachback: false,
+      peeked: false,
+      fallback: false,
+    }],
+    utterance: "indíts újat",
+    scripted: [{
+      action: "new", cwd: "HOME_DIR", request: "Read this text in the image",
+      ack: "Új session: bob.", resolves_visual: true,
+    }],
+    expect: { action: "new", cwd: "HOME_DIR", image_change_count: 4242 },
   },
   {
     name: "an utterance that addresses nothing gets a spoken question",

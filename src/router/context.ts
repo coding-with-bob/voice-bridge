@@ -19,6 +19,7 @@ import type { InterruptionRecord } from "../contracts/playback.ts";
 import { buildExchanges, type Exchange } from "./exchanges.ts";
 import type { DispatchEvent } from "./decision-log.ts";
 import { isOfferedPlacement } from "./execute.ts";
+import { pendingVisualRequest, type PendingVisualRequest } from "../visual/pending.ts";
 import type { ProjectDir } from "./projects.ts";
 
 /** How many spoken lines per session the model sees. Enough to recognise, short enough to scan. */
@@ -119,6 +120,8 @@ export interface RoutingContext {
    * question is not answered by someone changing the subject.
    */
   parked: ParkedRequest | null;
+  /** A visual request still waiting on a routing clarification; no image bytes. */
+  pending_visual?: PendingVisualRequest | null;
   /**
    * The barge-in the *previous* utterance performed, when it is still fresh enough to
    * bias this one (C7). Null in the ordinary case — most utterances interrupt nothing.
@@ -194,6 +197,7 @@ export function buildContext(input: ContextInput): RoutingContext {
   const mostRecent = deriveMostRecent(input, addressable);
   const interruption = freshInterruption(input, addressable);
   const parked = standingPark(input, candidates);
+  const pendingVisual = pendingVisualRequest(input.decisions ?? [], input.now, input.followupWindowMin);
 
   return {
     candidates,
@@ -207,6 +211,7 @@ export function buildContext(input: ContextInput): RoutingContext {
     }),
     most_recent: mostRecent,
     parked,
+    pending_visual: pendingVisual,
     interruption,
     projects_root: input.projectsRoot,
     project_dirs: projectEntries(input),

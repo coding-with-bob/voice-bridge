@@ -14,7 +14,7 @@ export function parseImageChangeCount(value: string): number {
 }
 
 export function imageInstruction(changeCount: number): string {
-  return `[bob image: a selected screen image for this request is on the general macOS clipboard at pasteboard change count ${changeCount}. Inspect and use that image with this request. First run bob image-check ${changeCount}; if it fails, stop and ask for a fresh visual take. Never use another clipboard image. This is clipboard context, not an attached image]`;
+  return `[bob image: this voice request includes a selected screen image on the general macOS clipboard at pasteboard change count ${changeCount}. Before answering or acting on the spoken request, first run bob image-check ${changeCount}, then inspect the image on the clipboard with your available image-reading tools. Only then follow the spoken instruction using what you saw. If the check fails or the image cannot be read, stop and ask for a fresh visual take; never guess from the speech or use a different clipboard image. The image is clipboard context, not an attached image]`;
 }
 
 export function checkImageClipboard(

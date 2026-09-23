@@ -48,6 +48,9 @@ const corrects = z.string().min(1).optional();
  */
 const resolvesPark = z.boolean().optional();
 
+/** This decision answers or continues the pending visual request named in the prompt. */
+const resolvesVisual = z.boolean().optional();
+
 /**
  * Whether this request starts the work over or carries the thread on.
  *
@@ -74,6 +77,7 @@ export const ContinueDecisionSchema = z.object({
   request_kind: RequestKindSchema.optional(),
   corrects,
   resolves_park: resolvesPark,
+  resolves_visual: resolvesVisual,
   candidates,
 });
 
@@ -101,6 +105,7 @@ export const NewDecisionSchema = z.object({
   effort: EffortSchema.optional(),
   corrects,
   resolves_park: resolvesPark,
+  resolves_visual: resolvesVisual,
   candidates,
 });
 
@@ -120,6 +125,7 @@ export const ClarifyDecisionSchema = z.object({
   /** Spoken back; the pool is left untouched. */
   question: z.string().min(1),
   candidates,
+  resolves_visual: resolvesVisual,
 });
 
 /**
@@ -338,6 +344,10 @@ export const DecisionLogEntrySchema = z.object({
    * rather than a bare boolean.
    */
   resolves_park: z.string().min(1).optional(),
+  /** Marker only: no image bytes. `origin_ts` survives a chain of clarifying questions. */
+  visual: z.object({ change_count: z.number().int().positive(), origin_ts: z.iso.datetime() }).optional(),
+  /** The original visual clarification this dispatched answer consumed. */
+  resolves_visual: z.iso.datetime().optional(),
   /** `continue` to a session inactive beyond the candidate window. */
   reachback: z.boolean(),
   /** Why that session: the model's own reason, or the ledger query that surfaced it. */
