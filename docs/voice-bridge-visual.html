@@ -1,8 +1,9 @@
 <title>Hey Bob</title>
 <!--
-  Visual companion to voice-bridge-one-pager.md and D10.
-  The one-pager is the authority on every fact here; this page only renders it
-  (architecture diagram, scenario walkthroughs, router detail) for fast orientation.
+  Public visual companion to README.md and src/contracts/README.md.
+  The original design and D10 plans live in private planning notes. Historical
+  build findings retain their dates; current playback is documented in
+  speech-playback-latency.md.
 
   Updated 2026-08-15 after the build (M0-M6). Where implementation contradicted the
   design, the design was corrected rather than the page prettified — section 7 lists
@@ -12,6 +13,8 @@
   authority): the architecture picture gained the hush path, section 3 a fourth run, and
   section 8 the five defects the build produced — kept for the same reason section 7 is
   kept, because what caught each one is the transferable part.
+  Updated 2026-09-26: one native audio player per bobsay invocation, kept open
+  across sentences; heard acknowledgements preserve the ledger and interruption boundary.
 -->
 <style>
   :root {
@@ -73,6 +76,7 @@
   h3 { font-size: 17px; font-weight: 600; margin: 24px 0 8px; }
   p { margin: 0 0 14px; max-width: 68ch; }
   .muted { color: var(--muted); }
+  a { color: var(--teal); }
 
   code, pre, .mono { font-family: "SF Mono", ui-monospace, "Menlo", monospace; }
   code { font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
@@ -238,7 +242,7 @@
     <div class="card">
       <span class="tag">own · tiny</span>
       <h3><code>bobsay</code> + the spoken log</h3>
-      <p>The session speaks its result (prosody → ElevenLabs, per-call voice, playback lock). Playback runs <strong>sentence by sentence with prefetch</strong>, so first audio comes sooner and an interruption is sentence-precise. As a byproduct it writes an append-only log (grouped daily) — at once the recency source (who spoke last, derived at read time), routing metadata, and searchable chronicle.</p>
+      <p>The session speaks its result (prosody → ElevenLabs, per-call voice, playback lock). Playback runs <strong>sentence by sentence with prefetch</strong>, so first audio comes sooner and an interruption is sentence-precise. One <strong>Swift / AVAudioEngine child per call</strong> keeps the sound output open across sentences. Only its heard acknowledgement advances the append-only log (grouped daily) — at once the recency source (who spoke last, derived at read time), routing metadata, and searchable chronicle.</p>
     </div>
     <div class="card">
       <span class="tag">own · tiny</span>
@@ -262,8 +266,8 @@
   <p class="eyebrow">2 · architecture</p>
   <h2>The system in one picture</h2>
   <figure class="breakout">
-    <div class="diagram-scroll">
-    <svg viewBox="0 0 1180 620" role="img" aria-label="The voice-bridge architecture: push-to-talk input, the bob route router CLI, the Omnigent execution platform and the untyped session pool; voice returns through bobsay, which also writes the log. The same push-to-talk press first fires bob hush, which stops whatever is playing and pauses the queue until the router has acknowledged the new utterance.">
+    <div class="diagram-scroll" id="architecture-overview">
+    <svg viewBox="0 0 1180 620" role="img" aria-label="The voice-bridge architecture: push-to-talk input, the bob route router CLI, the Omnigent execution platform and the untyped session pool; bobsay fetches sentence audio from ElevenLabs and passes files to one Swift AVAudioEngine player per call. The player keeps output open and acknowledges heard sentences before bobsay writes the log. The same push-to-talk press first fires bob hush, which stops whatever is playing and pauses the queue until the router has acknowledged the new utterance.">
       <defs>
         <marker id="arrN" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto">
           <polygon points="0,0.5 8,4 0,7.5" style="fill: var(--muted)"></polygon>
@@ -363,15 +367,21 @@
       <text class="lbl t-sub" x="836" y="246">launch on demand</text>
       <text class="lbl t-sub" x="836" y="232">measured: ~3 s</text>
 
-      <!-- bobsay -->
-      <rect class="box-voice" x="172" y="430" width="166" height="90" rx="8"></rect>
-      <text class="t-mono" x="255" y="456" text-anchor="middle" font-size="14" font-weight="600">bobsay</text>
-      <text class="t-sub" x="255" y="474" text-anchor="middle" font-size="11">sentence by sentence · prefetch</text>
-      <text class="t-sub" x="255" y="489" text-anchor="middle" font-size="11">per-call voice · playback lock</text>
-      <text class="t-sub" x="255" y="504" text-anchor="middle" font-size="11">fallback: say</text>
+      <!-- One TypeScript invocation owns one native player for the whole utterance. -->
+      <rect class="box-voice" x="172" y="416" width="166" height="58" rx="8"></rect>
+      <text class="t-mono" x="255" y="436" text-anchor="middle" font-size="12" font-weight="600">bobsay · TypeScript</text>
+      <text class="t-sub" x="255" y="452" text-anchor="middle" font-size="10.5">ElevenLabs → trimmed files</text>
+      <text class="t-sub" x="255" y="466" text-anchor="middle" font-size="10.5">prefetch · playback lock</text>
+      <rect class="box-voice" x="172" y="494" width="166" height="46" rx="8"></rect>
+      <text x="255" y="513" text-anchor="middle" font-size="11.5" font-weight="600">Swift · AVAudioEngine</text>
+      <text class="t-sub" x="255" y="530" text-anchor="middle" font-size="10">per call · output stays open</text>
+      <line class="fl-a" x1="237" y1="474" x2="237" y2="494" marker-end="url(#arrA)"></line>
+      <line class="fl-n fl-dash" x1="273" y1="494" x2="273" y2="474" marker-end="url(#arrN)"></line>
+      <text class="t-sub" x="226" y="487" text-anchor="end" font-size="9">file</text>
+      <text class="t-sub" x="284" y="487" font-size="9">heard</text>
 
       <!-- The press is also the interrupt (iteration 4); the sequence has its own figure below. -->
-      <path class="fl-a fl-dash" d="M 255 186 L 255 424" marker-end="url(#arrA)"></path>
+      <path class="fl-a fl-dash" d="M 255 186 L 255 410" marker-end="url(#arrA)"></path>
       <text class="lbl lbl-a" x="263" y="330">the press first fires</text>
       <text class="lbl lbl-a" x="263" y="344" font-weight="600">bob hush</text>
       <text class="lbl lbl-a" x="263" y="358">— this stops mid-answer</text>
@@ -388,16 +398,16 @@
       <text class="lbl lbl-t" x="642" y="120" text-anchor="end">warm loop: 2–3 s</text>
 
       <!-- session -> bobsay voice back -->
-      <path class="fl-a" d="M 1010 358 L 1010 552 L 255 552 L 255 520" marker-end="url(#arrA)"></path>
-      <text class="lbl lbl-a" x="632" y="545" text-anchor="middle">Bash: bobsay "🗣 one-sentence summary" — the session speaks it, from full context</text>
+      <path class="fl-a" d="M 1010 358 L 1010 562 L 354 562 L 354 435 L 338 435" marker-end="url(#arrA)"></path>
+      <text class="lbl lbl-a" x="678" y="556" text-anchor="middle">Bash: bobsay "answer" — one call when it fits; sentence boundaries handled inside</text>
 
       <!-- bobsay -> You -->
-      <path class="fl-a" d="M 172 475 L 72 475 L 72 205" marker-end="url(#arrA)"></path>
+      <path class="fl-a" d="M 172 517 L 72 517 L 72 205" marker-end="url(#arrA)"></path>
       <text class="lbl lbl-a" x="82" y="452">voice</text>
 
       <!-- bobsay -> spoken log -->
       <path class="fl-n fl-dash" d="M 338 458 L 390 458 L 390 257 L 396 257" marker-end="url(#arrN)"></path>
-      <text class="lbl t-sub" x="346" y="450">logs, after playback: who · what was heard</text>
+      <text class="lbl t-sub" x="400" y="452">heard ack → spoken log</text>
 
       <!-- UI -> You dashed -->
       <path class="fl-n fl-dash" d="M 648 396 L 60 396 L 60 205" marker-end="url(#arrN)"></path>
@@ -412,7 +422,7 @@
       <text class="lbl" x="438" y="604">state / exceptional path</text>
     </svg>
     </div>
-    <figcaption>The request flows left to right (voice → text → two routing questions → Omnigent API → session); the answer returns through <code>bobsay</code> — which also writes a log line that feeds the next routing decision. <strong>The press is also the interrupt</strong> (iteration 4): before the recorder starts, <code>bob hush</code> kills whatever is playing, appends what went unheard to <code>logs/interruptions.jsonl</code>, and drops a pause marker into <code>state/playback/</code> so nothing else speaks until the acknowledgement — the router's ack is the one voice exempt from it, because it is the event the pause is waiting for. <strong>Two logs, no pointer file:</strong> the spoken ledger records who spoke, the decision log records who was dispatched to, and "most recent interaction" is derived from both at read time. The pool has no session types: only birth context (cwd) and accumulated conversation; a sleeping session is as addressable as a running one. The only standing processes are the Omnigent server and the host daemon (R-15).</figcaption>
+    <figcaption>The request flows left to right (voice → text → two routing questions → Omnigent API → session); the answer returns through <code>bobsay</code> and its owned Swift player. The TypeScript code fetches and trims sentence audio; the native player keeps one output session open until the call ends. A <code>dataPlayedBack</code> acknowledgement, not merely scheduling audio, permits each spoken-log append. Missing native builds warn and use <code>afplay</code>; an ElevenLabs failure falls back to macOS <code>say</code>. <strong>The press is also the interrupt</strong> (iteration 4): before the recorder starts, <code>bob hush</code> kills whatever is playing, appends what went unheard to <code>logs/interruptions.jsonl</code>, and drops a pause marker into <code>state/playback/</code> so nothing else speaks until the acknowledgement — the router's ack is the one voice exempt from it, because it is the event the pause is waiting for. <strong>Two logs, no pointer file:</strong> the spoken ledger records who spoke, the decision log records who was dispatched to, and "most recent interaction" is derived from both at read time. The pool has no session types: only birth context (cwd) and accumulated conversation; a sleeping session is as addressable as a running one. The only standing processes are the Omnigent server and the host daemon (R-15).</figcaption>
   </figure>
 </section>
 
@@ -586,7 +596,8 @@
   </div>
 
   <h3>The other half: <code>bobsay</code></h3>
-  <p>A tiny CLI that sessions call (allowlist: <code>Bash(bobsay:*)</code>): clean-for-speech (markdown out) → prosody (emphasis, pauses) → ElevenLabs with the requested voice (fallback: macOS <code>say</code>) → serialized playback (lock, so sessions don't talk over each other) → a <strong>log line</strong> into the daily <code>spoken/*.jsonl</code>. The log plays three roles: recency source (who spoke last — derived at read time, no pointer file) · routing metadata · searchable chronicle. The sessions' prompt convention asks for the one-sentence speakable summary; if silent finishes recur, the responsibility moves into a Claude Code Stop hook (the PAI-proven pattern).</p>
+  <p>A tiny CLI that sessions call (allowlist: <code>Bash(bobsay:*)</code>): clean-for-speech (markdown out) → prosody (emphasis, pauses) → ElevenLabs with the requested voice (fallback: macOS <code>say</code>) → sentence audio files → one Swift / AVAudioEngine player for the call (lock, so sessions don't talk over each other) → heard acknowledgement → a <strong>log line</strong> into the daily <code>spoken/*.jsonl</code>. The log plays three roles: recency source (who spoke last — derived at read time, no pointer file) · routing metadata · searchable chronicle. The sessions' prompt convention asks for the one-sentence speakable summary; if silent finishes recur, the responsibility moves into a Claude Code Stop hook (the PAI-proven pattern).</p>
+  <p>The player starts lazily and stays alive across all sentence files in this invocation. It exits when the call finishes or is interrupted; it is not a daemon. The next sentence is still prefetched, and a partially heard sentence still counts as unheard. Build the helper with <code>bun run build:player</code>. Without it, the compatibility path warns and uses <code>afplay</code>, with longer gaps.</p>
 
   <h3>D9 compliance</h3>
   <div class="tbl-scroll">
@@ -735,7 +746,15 @@
   </div>
 </section>
 
+<section>
+  <p class="eyebrow">9 · playback update · 2026-09-26</p>
+  <h2>Keep the output open, keep the heard boundary honest</h2>
+  <p>Sentence prefetch hid synthesis time, but starting and draining a new <code>afplay</code> process for every sentence added silence. The inbox app's Mac worker also used launchd's <code>Background</code> scheduling class, which added further delay. The shared native player removes repeated device startup; the user-requested inbox playback now uses <code>Interactive</code> scheduling.</p>
+  <p>The trim keeps a 200 ms sentence breath. System-audio recordings of the same complete six-sentence text measured mean gaps of <strong>0.317 s directly</strong> and <strong>0.284 s from the app</strong>, down from 1.437 s and 1.687 s. These are measured runs, not a latency guarantee. The first sentence still needs synthesis and device startup; slow synthesis can still exhaust prefetch.</p>
+  <p>The spoken ledger, interruption record and resume boundary are unchanged: a sentence is heard only after the player's completion acknowledgement. SIGINT/SIGTERM kills the owned player, and the helper watches for parent death. See the <a href="speech-playback-latency.md">diagnosis and verification report</a> for tests and recording methodology.</p>
+</section>
+
 <footer>
-  Visual companion — the words live in the repo README and <code>src/contracts/README.md</code>. Built M0–M6 on 2026-08-15, barge-in M0–M4 on 2026-08-18/19; the code is this repo (see the README for setup from zero), the state home is <code>~/bob</code>. Spike numbers from 2026-08-14: warm loop 2–3 s, fresh yolo session first answer ~3 s; the 117 s once mistaken for cold start was approval wait. Pinned platform: Omnigent 0.10.0.dev0 (<code>c4dd03c4</code>). Build plan and its findings: <code>voice-bridge-implementation-plan.md</code>.
+  Visual companion — the words live in the repo README and <code>src/contracts/README.md</code>. Built M0–M6 on 2026-08-15, barge-in M0–M4 on 2026-08-18/19, native playback on 2026-09-26; the code is this repo (see the README for setup from zero), the state home is <code>~/bob</code>. Spike numbers from 2026-08-14: warm loop 2–3 s, fresh yolo session first answer ~3 s; the 117 s once mistaken for cold start was approval wait. Pinned platform: Omnigent 0.10.0.dev0 (<code>c4dd03c4</code>). Build plan and its findings: <code>voice-bridge-implementation-plan.md</code>.
 </footer>
 </div>

@@ -36,7 +36,8 @@ bobsay [--session <id>] [--answer <id>] [--voice <engine:voice>] [--engine eleve
   ticket body and the C2 line. Absent → `answer_id: null`: a single-call answer needs no id to be
   interruptible as a unit, because the chunk *is* the answer.
 - **A killed bobsay silences its player** (obligation added 2026-08-18, barge-in): SIGTERM/SIGINT
-  cleanup must kill the spawned `afplay`/`say` child before exiting, not just release the ticket.
+  cleanup must kill the owned native player (or compatibility `afplay` / fallback `say` child)
+  before exiting, not just release the ticket.
   This is what makes `bob hush` = "SIGTERM the holder pid" sufficient.
 - **An interruption is not a failure** (added 2026-08-18, after the first one in the wild): when
   the signal arrives while a C7 quiet window stands, the kill came from `bob hush` — a person
@@ -48,6 +49,13 @@ bobsay [--session <id>] [--answer <id>] [--voice <engine:voice>] [--engine eleve
   is in the C7 record. A kill with no quiet window standing still exits 143/130 as before.
 - Side effects, in this order: play audio (serialized via a file lock) → **on successful playback**
   append the C2 log line. The log records only what was actually heard; a failed playback writes no line.
+- **Native playback lifecycle** (implementation update 2026-09-26; CLI and ledger shapes unchanged):
+  one Swift / AVAudioEngine child per `bobsay` invocation receives sentence files over stdin.
+  It retains the audio output across sentences and acknowledges only `dataPlayedBack`, including
+  output-device latency. The TypeScript pipeline then appends that sentence to C2 and advances
+  C7. End-of-call cleanup stops the helper; it also watches for parent death. Separate calls
+  sharing an `--answer` id still own separate helpers. An absent native build warns and uses
+  `afplay`; it does not change the interruption or completion contract.
 - A single call is capped at `MAX_SPOKEN_CHARS` (5,000 — runaway protection, roughly five minutes of
   audio, **not** a format rule). A cut is **never silent**: stderr names how many characters fell and
   tells the session to split into paragraph-sized calls, and `--json` reports `truncated: true`.

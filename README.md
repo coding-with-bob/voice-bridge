@@ -27,7 +27,8 @@ rather than hidden behind the rule.
 [the full picture page](https://coding-with-bob.github.io/voice-bridge/voice-bridge-visual.html) —
 the whole design, the routing walk-throughs and the barge-in, drawn rather than written. The
 same page lives in the repo as [`docs/voice-bridge-visual.html`](docs/voice-bridge-visual.html)
-(`open` it from a clone; GitHub shows the source).
+(`open` it from a clone; GitHub shows the source). The cover is rendered from
+the HTML diagram; [docs/README.md](docs/README.md) documents regeneration.
 
 ---
 
@@ -35,7 +36,7 @@ same page lives in the repo as [`docs/voice-bridge-visual.html`](docs/voice-brid
 
 **Prerequisites:** macOS, [bun](https://bun.sh), Hammerspoon (the push-to-talk entry), ffmpeg
 (trimming the silence ElevenLabs leaves on its clips), the Command Line Tools `swiftc` (building
-the push-to-talk recorder), and — for the typed fallback entry — Raycast with a dictation tool
+the push-to-talk recorder and native speech player), and — for the typed fallback entry — Raycast with a dictation tool
 (Monologue). Everything else is installed below.
 
 ### 1. Omnigent (the session pool)
@@ -574,7 +575,8 @@ MIT — see [`LICENSE`](LICENSE).
 
 `bun run build:player` builds the small macOS AVAudioEngine helper in
 `src/say/native-player/`. Rebuild it after updating its Swift source. Bob say owns
-one helper for each answer and keeps the output device open between sentences.
+one helper for each invocation and keeps the output device open between sentences.
+Separate calls with the same `--answer` id still have separate helpers.
 The helper acknowledges `dataPlayedBack`, so the spoken ledger and resume cursor
 still advance only after a complete sentence has reached the output device.
 SIGINT/SIGTERM cleanup kills the owned helper; a parent-watch also stops it after
