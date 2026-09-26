@@ -1,7 +1,7 @@
 /**
- * The ElevenLabs engine: synthesise, drop the audio in a temp file, play it with `afplay`.
+ * The ElevenLabs engine: synthesise, trim a temp audio file, play in one answer-scoped session.
  *
- * `afplay` has no stdin mode, so the mp3 is buffered to disk and removed afterwards.
+ * Audio is buffered to disk and removed after playback.
  * Anything that goes wrong here throws — the caller's job is to fall back to `say`
  * audibly, so this module never degrades quietly on its own.
  */
@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPlayer } from "../player.ts";
+import { createFilePlayback, type FilePlayback } from "../audio-file-player.ts";
 import type { PreparedSpeech, SpeakTuning, SpeechEngine } from "./engine.ts";
 
 const API_ROOT = "https://api.elevenlabs.io/v1/text-to-speech";
@@ -71,8 +72,8 @@ export function buildElevenLabsRequest(options: {
  * trick fails here: the clips end in a ~20 ms above-threshold codec blip, so the
  * reversed stream does not *start* with silence and nothing gets removed.)
  */
-// 150ms sounded a touch gappy in the 2026-08-18 smoke test; 80ms accepted as good UX.
-const TRIM_KEEP_TAIL_S = 0.08;
+// Keep a sentence breath now that the persistent player removes afplay startup/drain gaps.
+const TRIM_KEEP_TAIL_S = 0.20;
 /** A blip this close to EOF is codec noise, not speech — it must not protect the tail. */
 const TRIM_EDGE_TOLERANCE_S = 0.05;
 
@@ -185,50 +186,56 @@ function nonEmpty(value: string | null | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
-export const elevenLabsEngine: SpeechEngine = {
-  name: "elevenlabs",
-  available: async () => (await resolveApiKey({})) !== null,
-  // prepare does the whole network round trip, so a prefetched sentence is a local mp3
-  // by the time its turn comes — playback back-to-back, no synthesis gap between sentences.
-  async prepare(text: string, voice: string, tuning?: SpeakTuning): Promise<PreparedSpeech> {
-    const apiKey = await resolveApiKey({});
-    if (apiKey === null) throw new Error("no ELEVENLABS_API_KEY in the environment or Keychain");
+export const elevenLabsEngine = createElevenLabsEngine();
 
-    const { url, init } = buildElevenLabsRequest({
-      voiceId: voice,
-      text,
-      apiKey,
-      modelId: nonEmpty(process.env.ELEVENLABS_MODEL_ID) ?? undefined,
-      speed: tuning?.speed,
-      previousText: tuning?.previousText,
-      nextText: tuning?.nextText,
-      previousRequestIds: tuning?.previousRequestIds,
-    });
+function createElevenLabsEngine(player?: FilePlayback): SpeechEngine {
+  return {
+    openSession: () => createElevenLabsEngine(createFilePlayback()),
+    close: () => player?.close(),
+    name: "elevenlabs",
+    available: async () => (await resolveApiKey({})) !== null,
+    // prepare does the whole network round trip, so a prefetched sentence is a local mp3
+    // by the time its turn comes — playback back-to-back, no synthesis gap between sentences.
+    async prepare(text: string, voice: string, tuning?: SpeakTuning): Promise<PreparedSpeech> {
+      const apiKey = await resolveApiKey({});
+      if (apiKey === null) throw new Error("no ELEVENLABS_API_KEY in the environment or Keychain");
 
-    const response = await fetch(url, init);
-    if (!response.ok) {
-      throw new Error(`ElevenLabs returned ${response.status} ${response.statusText}`);
-    }
-    const audio = new Uint8Array(await response.arrayBuffer());
-    if (audio.byteLength === 0) throw new Error("ElevenLabs returned no audio");
+      const { url, init } = buildElevenLabsRequest({
+        voiceId: voice,
+        text,
+        apiKey,
+        modelId: nonEmpty(process.env.ELEVENLABS_MODEL_ID) ?? undefined,
+        speed: tuning?.speed,
+        previousText: tuning?.previousText,
+        nextText: tuning?.nextText,
+        previousRequestIds: tuning?.previousRequestIds,
+      });
 
-    const dir = mkdtempSync(join(tmpdir(), "bobsay-"));
-    const raw = join(dir, "speech.mp3");
-    writeFileSync(raw, audio);
-    const file = await trimEdgeSilence(raw, join(dir, "speech.wav"));
-    const cleanup = () => rmSync(dir, { recursive: true, force: true });
+      const response = await fetch(url, init);
+      if (!response.ok) {
+        throw new Error(`ElevenLabs returned ${response.status} ${response.statusText}`);
+      }
+      const audio = new Uint8Array(await response.arrayBuffer());
+      if (audio.byteLength === 0) throw new Error("ElevenLabs returned no audio");
 
-    return {
-      // Safe to condition on: the generation completed — the body is fully read above.
-      requestId: response.headers.get("request-id") ?? undefined,
-      async play() {
-        try {
-          await runPlayer(["afplay", file]);
-        } finally {
-          cleanup();
-        }
-      },
-      dispose: cleanup,
-    };
-  },
-};
+      const dir = mkdtempSync(join(tmpdir(), "bobsay-"));
+      const raw = join(dir, "speech.mp3");
+      writeFileSync(raw, audio);
+      const file = await trimEdgeSilence(raw, join(dir, "speech.wav"));
+      const cleanup = () => rmSync(dir, { recursive: true, force: true });
+
+      return {
+        // Safe to condition on: the generation completed — the body is fully read above.
+        requestId: response.headers.get("request-id") ?? undefined,
+        async play() {
+          try {
+            await (player ? player.play(file) : runPlayer(["afplay", file]));
+          } finally {
+            cleanup();
+          }
+        },
+        dispose: cleanup,
+      };
+    },
+  };
+}

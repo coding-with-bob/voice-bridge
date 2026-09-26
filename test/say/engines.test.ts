@@ -169,9 +169,9 @@ describe("elevenlabs engine — trailing-silence trim", () => {
   ].join("\n");
 
   test("cuts the dead tail but keeps a natural breath, ignoring the codec-edge blip", () => {
-    // Last silence starts at 3.968; keep 80ms of it. The 20ms blip after its end
+    // Last silence starts at 3.968; keep 200ms of it. The 20ms blip after its end
     // (5.089 vs EOF 5.11) is an artifact, not speech — it must not protect the tail.
-    expect(computeTrimEnd(detectOutput)).toBeCloseTo(3.968481 + 0.08, 5);
+    expect(computeTrimEnd(detectOutput)).toBeCloseTo(3.968481 + 0.20, 5);
   });
 
   test("leaves the tail alone when real sound runs to the end", () => {

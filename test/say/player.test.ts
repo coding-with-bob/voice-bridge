@@ -32,8 +32,9 @@ describe("runPlayer", () => {
   });
 });
 
+for (const holderName of ["player-holder.ts", "audio-file-player-holder.ts"]) {
 describe("a signalled bobsay silences its player (C1)", () => {
-  const fixture = join(import.meta.dir, "..", "fixtures", "player-holder.ts");
+  const fixture = join(import.meta.dir, "..", "fixtures", holderName);
 
   async function startHolder(pidFile: string) {
     const child = Bun.spawn(["bun", fixture, pidFile], { stdout: "pipe", stderr: "inherit" });
@@ -78,3 +79,5 @@ describe("a signalled bobsay silences its player (C1)", () => {
     expect(isAlive(playerPid)).toBe(false);
   }, 30_000);
 });
+
+}

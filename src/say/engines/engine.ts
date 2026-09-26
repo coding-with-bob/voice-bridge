@@ -37,6 +37,10 @@ export interface PreparedSpeech {
  */
 export interface SpeechEngine {
   readonly name: Engine;
+  /** Create resources scoped to a single answer; synthesis may still prefetch. */
+  openSession?(): SpeechEngine;
+  /** Release answer resources after success or failure. */
+  close?(): void;
   /** Whether the engine can be used at all right now (keys present, binary installed). */
   available(): boolean | Promise<boolean>;
   prepare(text: string, voice: string, tuning?: SpeakTuning): Promise<PreparedSpeech>;

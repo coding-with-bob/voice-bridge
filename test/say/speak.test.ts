@@ -538,3 +538,32 @@ describe("speak — serialisation", () => {
     expect(readdirSync(lockDir)).toHaveLength(0);
   });
 });
+
+describe("answer-scoped engine resources", () => {
+  test("keeps one engine session for all sentences and closes it after logging", async () => {
+    let opened = 0;
+    let closed = 0;
+    const session = fakeEngine("say");
+    const engine: SpeechEngine = {
+      ...fakeEngine("say", { fail: true }),
+      openSession: () => {
+        opened++;
+        return { ...session, close: () => { closed++; } };
+      },
+    };
+    await speak(baseOptions({ text: "First. Second.", engines: { say: engine, elevenlabs: fakeEngine("elevenlabs") } }));
+    expect(opened).toBe(1);
+    expect(session.spoken.map(s => s.text)).toEqual(["First.", "Second."]);
+    expect(closed).toBe(1);
+  });
+
+  test("releases the audio session even when playback fails", async () => {
+    let closed = false;
+    const engine: SpeechEngine = {
+      ...fakeEngine("say"),
+      openSession: () => ({ ...fakeEngine("say", { fail: true, failAt: "play" }), close: () => { closed = true; } }),
+    };
+    await expect(speak(baseOptions({ engines: { say: engine, elevenlabs: fakeEngine("elevenlabs") } }))).rejects.toThrow();
+    expect(closed).toBe(true);
+  });
+});

@@ -71,7 +71,7 @@ daemon — set it there, and check the chip beside the composer before you send.
 ```bash
 git clone https://github.com/coding-with-bob/voice-bridge.git ~/dev/voice-bridge
 cd ~/dev/voice-bridge
-bun install && bun link
+bun install && bun run build:player && bun link
 ```
 
 `bun link` puts its shims in `~/.bun/bin`. If that directory is not on your PATH, put them
@@ -568,3 +568,21 @@ regression. When routing goes wrong in real use, the misroute becomes a new row 
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
+
+
+### Sentence playback latency
+
+`bun run build:player` builds the small macOS AVAudioEngine helper in
+`src/say/native-player/`. Rebuild it after updating its Swift source. Bob say owns
+one helper for each answer and keeps the output device open between sentences.
+The helper acknowledges `dataPlayedBack`, so the spoken ledger and resume cursor
+still advance only after a complete sentence has reached the output device.
+SIGINT/SIGTERM cleanup kills the owned helper; a parent-watch also stops it after
+a hard-killed parent. EOF or answer completion ends the process; it is not a daemon.
+If the helper is absent, Bob say warns and uses the older `afplay` path.
+
+The trailing-silence trim keeps a 200 ms breath. This replaces the accidental
+1.3–1.7 second gaps caused by reopening/draining `afplay` for every sentence.
+User-requested audio jobs should not run with launchd `ProcessType=Background`:
+that scheduling class adds observable playback latency. The inbox summary worker
+uses `Interactive`; queue polling and resume semantics remain unchanged.

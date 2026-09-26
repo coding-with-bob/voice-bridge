@@ -106,6 +106,7 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
   setSignalExit(() => interruptedExit(options.homeDir, options.ownerName));
   const handle = await takeLock(lockDir, { ...options.lockOptions, body: bodyFor(0) }, warn);
 
+  const engines = { ...options.engines };
   let current = requested;
   let fellBack = false;
   let logPath = "";
@@ -114,7 +115,7 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
   const requestIds: string[] = [];
 
   const prepareSentence = (index: number): Promise<PreparedSpeech> =>
-    options.engines[current.engine].prepare(
+    engines[current.engine].prepare(
       applyProsody(sentences[index]!, current.engine),
       current.voice,
       {
@@ -152,7 +153,10 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
   };
 
   try {
-    const engine = options.engines[requested.engine];
+    for (const name of ["say", "elevenlabs"] as const) {
+      engines[name] = engines[name].openSession?.() ?? engines[name];
+    }
+    const engine = engines[requested.engine];
     if (!(await engine.available())) {
       if (requested.engine === "say") {
         throw couldNotSpeak("say", new Error("the say engine is unavailable"));
@@ -204,6 +208,7 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
     }
   } finally {
     discard(prefetch);
+    for (const engine of new Set(Object.values(engines))) engine.close?.();
     handle?.release();
     setSignalExit(null);
   }

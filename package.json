@@ -10,7 +10,8 @@
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:player": "sh src/say/native-player/build.sh"
   },
   "dependencies": {
     "commander": "^14.0.2",

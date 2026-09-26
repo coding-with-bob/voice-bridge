@@ -4,3 +4,7 @@ node_modules/
 
 # Built by hammerspoon/recorder/build.sh — same source, a different binary every compile.
 hammerspoon/recorder/heybob-rec
+
+# Built by bun run build:player.
+src/say/native-player/bob-audio-player
+src/say/native-player/bob-audio-player.*
