@@ -299,6 +299,31 @@ deliberate: `omnigent start` returns as soon as the daemon it started has detach
 healthy — the job is a one-shot starter, and the thing to check is the daemon it left behind
 (`pgrep -f omnigent.host._daemon_entry`, then the pool on `127.0.0.1:6767`).
 
+**Shared voice bridge and MiniMe startup (2026-10-03).** Both clients use the same
+local server and host; their sessions choose their own harness, model and workspace.
+The launcher now explicitly enters `fnm exec --using=default` before starting Omnigent.
+A login shell alone does not read `.zshrc`, so the previous launcher could find Claude
+but not the fnm-installed Node/Codex after login. An inner `/bin/zsh -c` re-reads
+`.zshenv` after fnm prepends its bin directory, preserving `~/.local/shims/claude`
+as the voice bridge's first Claude executable. No Node version or temporary
+multishell path is hardcoded. The fnm default must have Codex installed.
+
+The source of the LaunchAgent stays in this repository; `mac-config` records its
+installation and verification, without keeping a second copy. To update an existing
+installation, first check `omnigent host status` and wait for ongoing work to finish.
+Copy the plist, unload/reload the one-shot LaunchAgent, and stop the idle host through
+`omnigent host stop` before bootstrap so it inherits the new environment. Merely
+rerunning `omnigent start` reuses the existing host and does not refresh its PATH.
+Verify both `codex-native` and `claude-native` readiness at `/v1/hosts`; also check
+that the host still resolves Claude to the voice bridge shim.
+
+Verification on 2026-10-03: an empty-environment invocation resolved Codex and
+preserved the Claude shim. With no owned sessions running, the installed LaunchAgent
+was reloaded and started the host successfully (exit 0). Both native harnesses
+reported ready, both model catalogs responded, and the running host still resolved
+Claude, llmp, tmux and bobsay through the expected paths. This checks startup and
+readiness; it is not an end-to-end speech or MiniMe-task test, nor a reboot test.
+
 **What it does not do — measured, after assuming otherwise.** The plist's `WorkingDirectory` does
 *not* decide where a session started from the Omnigent **web UI** is born. That workspace is
 chosen client-side: the UI's picker sends an explicit path, and the host only validates that the

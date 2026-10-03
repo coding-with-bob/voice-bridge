@@ -17,7 +17,11 @@
        the two claude->llmp shim slots. Baking the current PATH in as a literal
        would be worse than deriving it: it contains an fnm multishell path tied
        to one dead shell pid, and it would silently rot on the next fnm change.
-       `zsh -lc` reads the same zshenv/zprofile a real terminal does.
+       `zsh -lc` reads zshenv/zprofile, but NOT zshrc, where fnm is initialized.
+       Explicit fnm exec selects the default Node installation for Codex. The
+       inner non-interactive zsh re-reads zshenv to put ~/.local/shims before
+       fnm's bin directory, preserving the voice bridge's claude wrapper.
+       Neither a Node version nor a temporary fnm multishell path is pinned.
 
        CWD. The state home is simply a sane place for a long-lived daemon to
        sit, and nothing more. It does NOT decide where a session started from
@@ -32,7 +36,7 @@
   <array>
     <string>/bin/zsh</string>
     <string>-lc</string>
-    <string>cd "$HOME/bob" &amp;&amp; exec omnigent start --non-interactive</string>
+    <string>cd "$HOME/bob" &amp;&amp; exec fnm exec --using=default /bin/zsh -c 'exec omnigent start --non-interactive'</string>
   </array>
   <key>WorkingDirectory</key>
   <string>/Users/felho/bob</string>
@@ -43,7 +47,7 @@
        KeepAlive launchd would read that normal exit as a crash and relaunch it
        forever. Omnigent supervises its own daemon; launchd's job here is to
        start it once per login, from the right directory, with the right PATH.
-       --non-interactive keeps it from ever reaching for a browser login in a
+       The non-interactive option keeps it from ever reaching for a browser login in a
        context that has no terminal to sign in from. -->
   <key>RunAtLoad</key>
   <true/>
