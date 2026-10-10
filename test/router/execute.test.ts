@@ -213,16 +213,34 @@ describe("normalizeDecision", () => {
 });
 
 describe("executeDecision", () => {
-  function stubClient() {
+  function stubClient(
+    pendingQuestion: { elicitation_id: string; questions: string[] } | null = null,
+    stateError: Error | null = null,
+  ) {
     const messages: Array<{ id: string; text: string }> = [];
+    const answers: Array<{ id: string; elicitationId: string; answers: Record<string, string> }> = [];
     const created: CreateSessionOptions[] = [];
     return {
       messages,
+      answers,
       created,
       client: {
         postMessage: async (id: string, text: string) => {
           messages.push({ id, text });
           return { pendingId: `pending_${messages.length}` };
+        },
+        sessionState: async (_id: string) => {
+          if (stateError !== null) throw stateError;
+          return {
+            status: pendingQuestion === null ? ("idle" as const) : ("running" as const),
+            pending_inputs: [],
+            runner_online: true,
+            terminal_launch_args: null,
+            pending_question: pendingQuestion,
+          };
+        },
+        answerQuestion: async (id: string, elicitationId: string, given: Record<string, string>) => {
+          answers.push({ id, elicitationId, answers: given });
         },
         createSession: async (options: CreateSessionOptions) => {
           created.push(options);
@@ -252,7 +270,64 @@ describe("executeDecision", () => {
       { id: "s1", text: `${metadataBlock("s1", OWNER)}\n\nadd the test` },
     ]);
     expect(stub.messages[0]!.text.match(/\[bob metadata/g)).toHaveLength(1);
-    expect(outcome).toEqual({ targetSessionId: "s1", executed: true, pendingId: "pending_1" });
+    expect(outcome).toEqual({
+      targetSessionId: "s1",
+      executed: true,
+      pendingId: "pending_1",
+      delivery: "message",
+    });
+  });
+
+  describe("continue to a session parked on a question", () => {
+    /**
+     * Omnigent will not type into a pane with a pending question: a posted message waits in
+     * pending_inputs until someone clears the dialog by hand (measured 2026-10-10, 32 minutes
+     * once). So the spoken request goes in as the question's answer instead.
+     */
+    test("the routed message becomes the answer, and nothing is posted", async () => {
+      const stub = stubClient({ elicitation_id: "elicit_1", questions: ["Which color?"] });
+      const outcome = await executeDecision(
+        { action: "continue", session_id: "s1", request: "make it purple", ack: "a" },
+        deps(stub.client),
+      );
+      expect(stub.messages).toEqual([]);
+      expect(stub.answers).toEqual([
+        {
+          id: "s1",
+          elicitationId: "elicit_1",
+          answers: { "Which color?": `${metadataBlock("s1", OWNER)}\n\nmake it purple` },
+        },
+      ]);
+      // An answer has no pending_id: it never queues, so there is nothing to withdraw.
+      expect(outcome).toEqual({
+        targetSessionId: "s1",
+        executed: true,
+        pendingId: null,
+        delivery: "answer",
+      });
+    });
+
+    test("with several questions, the first carries the reply and the rest point to it", async () => {
+      const stub = stubClient({ elicitation_id: "elicit_2", questions: ["Color?", "Font?"] });
+      await executeDecision(
+        { action: "continue", session_id: "s1", request: "purple, serif", ack: "a" },
+        deps(stub.client),
+      );
+      const given = stub.answers[0]!.answers;
+      expect(given["Color?"]).toContain("purple, serif");
+      expect(given["Font?"]).not.toContain("purple, serif");
+      expect(given["Font?"]).toContain("Color?");
+    });
+
+    test("an unreadable snapshot does not block the dispatch — it posts as before", async () => {
+      const stub = stubClient(null, new Error("snapshot timed out"));
+      const outcome = await executeDecision(
+        { action: "continue", session_id: "s1", request: "add the test", ack: "a" },
+        deps(stub.client),
+      );
+      expect(stub.messages).toHaveLength(1);
+      expect(outcome.delivery).toBe("message");
+    });
   });
 
   test("new creates in the chosen workspace with the C6 convention injected", async () => {
@@ -324,7 +399,7 @@ describe("executeDecision", () => {
     const outcome = await executeDecision({ action: "clarify", question: "which?" }, deps(stub.client));
     expect(stub.messages).toEqual([]);
     expect(stub.created).toEqual([]);
-    expect(outcome).toEqual({ targetSessionId: null, executed: false, pendingId: null });
+    expect(outcome).toEqual({ targetSessionId: null, executed: false, pendingId: null, delivery: null });
   });
 });
 

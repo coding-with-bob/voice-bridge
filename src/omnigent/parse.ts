@@ -73,6 +73,19 @@ export interface SessionState {
    * on a session that would stop to ask for approvals nobody is watching for.
    */
   terminal_launch_args: string[] | null;
+  /**
+   * The `AskUserQuestion` dialog the session is parked on, if any. While parked, the session
+   * reports "running" and the pool's `pending_elicitations_count` stays absent (measured live
+   * 2026-10-10) — only the snapshot's `pending_elicitations` entry shows it. Approval
+   * elicitations are deliberately not read here: answering those is Q5's open subject.
+   */
+  pending_question: PendingQuestion | null;
+}
+
+/** A pending question, keyed the way its answer has to be: by each question's text. */
+export interface PendingQuestion {
+  elicitation_id: string;
+  questions: string[];
 }
 
 export function parseSessionState(raw: unknown): SessionState {
@@ -89,7 +102,29 @@ export function parseSessionState(raw: unknown): SessionState {
       launchArgs === null
         ? null
         : launchArgs.filter((entry): entry is string => typeof entry === "string"),
+    pending_question: pendingQuestionOf(asArray(record?.pending_elicitations) ?? []),
   };
+}
+
+/**
+ * A question is only offered when it can be answered: the answer is keyed by question text,
+ * so an entry without the structured `ask_user_question` payload is left alone and the
+ * dispatch posts as it always did.
+ */
+function pendingQuestionOf(elicitations: unknown[]): PendingQuestion | null {
+  for (const raw of elicitations) {
+    const entry = unwrap(raw);
+    const params = unwrap(entry?.params);
+    if (params?.tool_name !== "AskUserQuestion") continue;
+    const elicitationId = asString(entry?.elicitation_id);
+    const questions = (asArray(unwrap(params.ask_user_question)?.questions) ?? [])
+      .map((question) => asString(unwrap(question)?.question))
+      .filter((text): text is string => text !== null && text !== "");
+    if (elicitationId !== null && elicitationId !== "" && questions.length > 0) {
+      return { elicitation_id: elicitationId, questions };
+    }
+  }
+  return null;
 }
 
 export function parsePoolSession(raw: unknown): PoolSession | null {

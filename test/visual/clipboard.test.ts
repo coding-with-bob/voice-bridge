@@ -31,6 +31,8 @@ describe("visual clipboard contract", () => {
       client: {
         postMessage: async (_id, text) => { posted.push(text); return { pendingId: "pending" }; },
         createSession: async () => ({ id: "new" }),
+        sessionState: async () => ({ status: "idle", pending_inputs: [], runner_online: true, terminal_launch_args: null, pending_question: null }),
+        answerQuestion: async () => {},
       },
       conventionText: "convention",
       permissionMode: "bypassPermissions",

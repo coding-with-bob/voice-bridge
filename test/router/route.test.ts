@@ -75,11 +75,13 @@ function harness(overrides: Partial<RouteDeps> = {}) {
       interrupt: async () => {},
       deleteSession: async () => {},
       compactSession: async () => {},
+      answerQuestion: async () => {},
       sessionState: async () => ({
         status: "idle" as const,
         pending_inputs: [],
         runner_online: true,
         terminal_launch_args: BYPASS_ARGS,
+        pending_question: null,
       }),
     },
     config: { ...DEFAULT_CONFIG, home_dir: home },
@@ -286,6 +288,35 @@ describe("route — new", () => {
     // A session this decision created: its first turn is ours by construction.
     expect(logOf()[0]!.target_status_at_dispatch).toBe("new");
   });
+
+  test("a request that answered a pending question says so in the log", async () => {
+    const answered: string[] = [];
+    const base = harness();
+    const { deps, messages } = harness({
+      client: {
+        ...base.deps.client,
+        sessionState: async () => ({
+          status: "running" as const,
+          pending_inputs: [],
+          runner_online: true,
+          terminal_launch_args: BYPASS_ARGS,
+          pending_question: { elicitation_id: "elicit_1", questions: ["Which color?"] },
+        }),
+        answerQuestion: async (_id: string, elicitationId: string) => void answered.push(elicitationId),
+      },
+    });
+    await route("make it purple", deps);
+    expect(answered).toEqual(["elicit_1"]);
+    expect(messages).toEqual([]);
+    // The revisit trigger for this path is a misread answer — findable only if logged.
+    expect(logOf()[0]!.delivery).toBe("answer");
+  });
+
+  test("an ordinary dispatch logs message delivery", async () => {
+    const { deps } = harness();
+    await route("x", deps);
+    expect(logOf()[0]!.delivery).toBe("message");
+  });
 });
 
 describe("route — clarify", () => {
@@ -376,11 +407,13 @@ describe("route — the deterministic fallback", () => {
         interrupt: async () => {},
         deleteSession: async () => {},
         compactSession: async () => {},
+        answerQuestion: async () => {},
         sessionState: async () => ({
         status: "idle" as const,
         pending_inputs: [],
         runner_online: true,
         terminal_launch_args: BYPASS_ARGS,
+        pending_question: null,
       }),
       },
     });
@@ -415,11 +448,13 @@ describe("route — hard failures stay hard", () => {
         interrupt: async () => {},
         deleteSession: async () => {},
         compactSession: async () => {},
+        answerQuestion: async () => {},
         sessionState: async () => ({
         status: "idle" as const,
         pending_inputs: [],
         runner_online: true,
         terminal_launch_args: BYPASS_ARGS,
+        pending_question: null,
       }),
       },
     });
@@ -678,6 +713,7 @@ describe("the permission guard — a continue must not land on a session that wo
               pending_inputs: [],
               runner_online: true,
               terminal_launch_args: options.launchArgs,
+              pending_question: null,
             };
           },
         },

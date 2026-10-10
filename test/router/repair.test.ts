@@ -56,18 +56,21 @@ const idle: SessionState = {
   pending_inputs: [],
   runner_online: true,
   terminal_launch_args: null,
+  pending_question: null,
 };
 const asleep: SessionState = {
   status: "idle",
   pending_inputs: [],
   runner_online: false,
   terminal_launch_args: null,
+  pending_question: null,
 };
 const running = (pending: string[] = []): SessionState => ({
   status: "running",
   pending_inputs: pending,
   runner_online: true,
   terminal_launch_args: null,
+  pending_question: null,
 });
 
 describe("isDeletableMistake — the fence, not the care", () => {
@@ -243,6 +246,7 @@ describe("repairPrevious", () => {
       pending_inputs: [],
       runner_online: null,
       terminal_launch_args: null,
+      pending_question: null,
     });
     const previous = entry({
       decision: { action: "continue", session_id: "sess-x", request: "r", ack: "a" },

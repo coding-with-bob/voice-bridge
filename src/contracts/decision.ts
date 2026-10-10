@@ -294,6 +294,12 @@ export const DecisionLogEntrySchema = z.object({
    */
   pending_id: z.string().nullable().optional(),
   /**
+   * How the request reached the session: posted as a message, or given as the answer to an
+   * AskUserQuestion dialog the session was parked on. Recorded so a misread spoken answer —
+   * the trigger for revisiting that path — can be found. Absent when nothing was dispatched.
+   */
+  delivery: z.enum(["message", "answer"]).optional(),
+  /**
    * The target's pool status the moment this was dispatched ("idle", "running", …, or
    * "new" for a session this decision created). Recorded because it cannot be inferred
    * later: a queued message drains into a *foreign* turn at its first tool boundary

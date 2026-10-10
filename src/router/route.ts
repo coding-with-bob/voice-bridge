@@ -72,6 +72,7 @@ export interface RouteDeps {
     | "deleteSession"
     | "sessionState"
     | "compactSession"
+    | "answerQuestion"
   >;
   config: BobConfig;
   paths: BobPaths;
@@ -175,6 +176,7 @@ async function routeUnderLock(
   let executed = false;
   let targetSessionId: string | null = null;
   let pendingId: string | null = null;
+  let delivery: "message" | "answer" | null = null;
   let repair: RepairResult | null = null;
   let plan: SaturationPlan | null = null;
   let permission: PermissionPlan | null = null;
@@ -260,6 +262,7 @@ async function routeUnderLock(
       executed = outcome.executed;
       targetSessionId = outcome.targetSessionId;
       pendingId = outcome.pendingId;
+      delivery = outcome.delivery;
     } catch (error) {
       if (error instanceof ClipboardImageError) throw error;
       // The decision was sound; delivering it was not. Same fallback, honest reason. A
@@ -302,6 +305,7 @@ async function routeUnderLock(
     }),
     ...(executed && inheritedVisual !== null ? { resolves_visual: inheritedVisual.originTs } : {}),
     pending_id: pendingId,
+    ...(delivery === null ? {} : { delivery }),
     ...(executed ? { target_status_at_dispatch: targetStatusAtDispatch(decision, context) } : {}),
     ...(repair === null
       ? {}

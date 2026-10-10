@@ -89,6 +89,11 @@ pool becomes a routing candidate forever. The invariant that matters is unchange
 Omnigent API lives outside this module.** (HTTP in general does live elsewhere — the
 ElevenLabs engine speaks to its own API. The rule is about one platform, not one protocol.)
 
+- `answerQuestion(id, elicitationId, answers)` resolves the `AskUserQuestion` dialog a session is
+  parked on (`accept`, answers keyed by question text); `sessionState(id)` reports that dialog as
+  `pending_question`. A parked session takes no message — see the README section on sessions
+  parked on their own question.
+
 - `listSessions()` returns **the whole pool, walked page by page** (cursor `after` + `has_more`,
   100 per page, capped at ten pages), not the server's default first page of 20. The horizon
   downstream is the router's candidate window and nothing else: taking the first page as the pool
@@ -168,7 +173,8 @@ deliberately a convention first: no evidence exists that sessions ignore it, bec
 been asked for. It rides the block as well as the convention, on the 2026-08-16 reasoning above —
 the same lengthening of the block, bought for the same reason. If a spoken turn is later found
 opening a question dialog with no `bobsay` in front of it, the deterministic form is a `PreToolUse`
-hook on `AskUserQuestion`.
+hook on `AskUserQuestion`. The way back is the router's: a spoken reply routed to a session parked
+on the dialog is given as the dialog's answer, not posted (amended 2026-10-10).
 
 **Speech comes in two sizes** (amended 2026-08-15, same day, second failure). The convention
 distinguishes *reporting on work* — one plain sentence, as before — from *the answer itself being

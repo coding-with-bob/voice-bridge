@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { correctionTarget, type RouterDecision } from "../contracts/decision.ts";
 import type { OmnigentClient } from "../omnigent/client.ts";
+import type { PendingQuestion } from "../omnigent/parse.ts";
 import { routedMessage } from "./convention.ts";
 
 export type ExecutabilityResult = { ok: true } | { ok: false; reason: string };
@@ -128,7 +129,7 @@ function isDirectory(path: string): boolean {
 }
 
 export interface ExecuteDeps {
-  client: Pick<OmnigentClient, "postMessage" | "createSession">;
+  client: Pick<OmnigentClient, "postMessage" | "createSession" | "sessionState" | "answerQuestion">;
   /** The C6 text, injected into every session this router spawns. */
   conventionText: string;
   permissionMode: string;
@@ -159,6 +160,11 @@ export interface ExecutionOutcome {
   executed: boolean;
   /** The server's handle on this message, when it gave one. A correction reads it back. */
   pendingId: string | null;
+  /**
+   * How the request reached the session: as a message, or as the answer to a question it was
+   * parked on. Null when nothing was dispatched.
+   */
+  delivery: "message" | "answer" | null;
 }
 
 export async function executeDecision(
@@ -172,20 +178,36 @@ export async function executeDecision(
       // typed one, and answers the wrong medium (observed on first real use: a voice
       // question answered in markdown, in silence).
       deps.assertImageAvailable?.();
-      const posted = await deps.client.postMessage(
+      const text = routedMessage(
         decision.session_id,
-        routedMessage(
-          decision.session_id,
-          decision.request,
-          deps.ownerName,
-          deps.interruptionNote ?? null,
-          deps.imageChangeCount,
-        ),
+        decision.request,
+        deps.ownerName,
+        deps.interruptionNote ?? null,
+        deps.imageChangeCount,
       );
+      // A session parked on a question takes no message: Omnigent holds it in pending_inputs
+      // until the dialog is cleared by hand (measured 2026-10-10 — one spoken answer waited
+      // 32 minutes). The person heard the question spoken, so what they say next is the answer.
+      const question = await pendingQuestionOf(decision.session_id, deps);
+      if (question !== null) {
+        await deps.client.answerQuestion(
+          decision.session_id,
+          question.elicitation_id,
+          answersFor(question, text),
+        );
+        return {
+          targetSessionId: decision.session_id,
+          executed: true,
+          pendingId: null,
+          delivery: "answer",
+        };
+      }
+      const posted = await deps.client.postMessage(decision.session_id, text);
       return {
         targetSessionId: decision.session_id,
         executed: true,
         pendingId: posted.pendingId,
+        delivery: "message",
       };
     }
 
@@ -203,13 +225,41 @@ export async function executeDecision(
         id,
         routedMessage(id, decision.request, deps.ownerName, null, deps.imageChangeCount),
       );
-      return { targetSessionId: id, executed: true, pendingId: posted.pendingId };
+      return { targetSessionId: id, executed: true, pendingId: posted.pendingId, delivery: "message" };
     }
 
     case "clarify":
     case "lookup_ledger":
     // An undo has already done its work in the repair step; there is nothing to dispatch.
     case "undo":
-      return { targetSessionId: null, executed: false, pendingId: null };
+      return { targetSessionId: null, executed: false, pendingId: null, delivery: null };
   }
+}
+
+/**
+ * An unreadable snapshot is not a reason to drop the request: posting is what happened before
+ * questions were answered, and the worst it does is wait behind the dialog.
+ */
+async function pendingQuestionOf(
+  sessionId: string,
+  deps: ExecuteDeps,
+): Promise<PendingQuestion | null> {
+  try {
+    return (await deps.client.sessionState(sessionId)).pending_question ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One spoken reply answers the whole dialog. It goes to the first question once, whole; the
+ * others point back to it rather than repeat the metadata block per question.
+ */
+function answersFor(question: PendingQuestion, text: string): Record<string, string> {
+  const [first, ...rest] = question.questions;
+  const answers: Record<string, string> = { [first!]: text };
+  for (const other of rest) {
+    answers[other] = `Answered together with "${first}" — see that answer.`;
+  }
+  return answers;
 }

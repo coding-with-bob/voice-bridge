@@ -96,11 +96,13 @@ function harness(options: {
       interrupt: async () => {},
       deleteSession: async () => {},
       compactSession: async () => {},
+      answerQuestion: async () => {},
       sessionState: async () => ({
         status: "idle" as const,
         pending_inputs: [],
         runner_online: true,
         terminal_launch_args: ["--permission-mode", "bypassPermissions"],
+        pending_question: null,
       }),
     },
     config: { ...DEFAULT_CONFIG, home_dir: home },

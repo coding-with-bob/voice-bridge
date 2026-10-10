@@ -1169,6 +1169,7 @@ export async function runCase(
             })),
         interrupt: async () => {},
         deleteSession: async () => {},
+        answerQuestion: async () => {},
         compactSession: async (id: string) => {
           compacted.push(id);
           if (testCase.compactFails === true) {
@@ -1182,6 +1183,7 @@ export async function runCase(
           // The table's sessions are bridge-born; the permission guard is exercised by its
           // own tests, not as a side effect of every row here.
           terminal_launch_args: ["--permission-mode", "bypassPermissions"],
+          pending_question: null,
         }),
       },
       config: { ...DEFAULT_CONFIG, home_dir: home },

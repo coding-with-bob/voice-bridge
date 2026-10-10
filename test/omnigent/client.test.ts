@@ -282,6 +282,22 @@ describe("postMessage and stopSession", () => {
   });
 });
 
+describe("answerQuestion", () => {
+  test("resolves the elicitation as accepted, answers keyed by question text", async () => {
+    const { client, calls } = stubClient({ "*": { queued: false } });
+    await client.answerQuestion("conv_1", "elicit_abc", { "Which color?": "purple" });
+    expect(calls[0]!.method).toBe("POST");
+    expect(new URL(calls[0]!.url).pathname).toBe("/v1/sessions/conv_1/elicitations/elicit_abc/resolve");
+    expect(calls[0]!.body).toEqual({ action: "accept", content: { "Which color?": "purple" } });
+  });
+
+  test("both ids are escaped into the path", async () => {
+    const { client, calls } = stubClient({ "*": {} });
+    await client.answerQuestion("../a", "../b", { q: "a" });
+    expect(calls[0]!.url).not.toContain("../");
+  });
+});
+
 describe("compactSession", () => {
   test("compaction is a control event, not a message that happens to start with a slash", async () => {
     const { client, calls } = stubClient({ "*": { queued: false } });

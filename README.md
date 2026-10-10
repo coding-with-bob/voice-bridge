@@ -518,6 +518,31 @@ has lost the `request_kind` the branch turned on, so the log cannot say why a re
 rather than diverted — a question first asked of a live log on 2026-08-31, and answerable then
 only by re-querying the pool for a workspace.
 
+## A session parked on its own question takes the spoken answer as the answer
+
+A session that asks with `AskUserQuestion` speaks the question first (C6) and then parks on the
+dialog. The spoken reply cannot reach it as a message: Omnigent will not type into a pane with a
+pending question, and holds the message in `pending_inputs` until someone clears the dialog by
+hand. Measured 2026-10-10 on two real sessions — one answer waited 32 minutes, and arrived only
+after the dialog was cancelled at the computer.
+
+So before a `continue` is dispatched, the router reads the target's snapshot, and when an
+`AskUserQuestion` elicitation is pending it **answers the dialog** instead of posting: the routed
+message (metadata block included, so the session keeps speaking) becomes the answer to the first
+question, and any further question points back to it. Free text outside the offered options is
+accepted, and the model reads it as *"The user answered: …"* with Claude Code's own instruction
+to follow what was actually said. Approval elicitations are left alone — answering those by voice
+is a separate, still-open question. An unreadable snapshot falls back to posting.
+
+Two limits come with it. The answer is keyed to the question the dialog asked, while the person
+heard a spoken summary of it — if a reply is ever misread because the two differed, the fallback
+already measured is declining the dialog with the reply as feedback, which frames it explicitly
+as a spoken answer; the decision log's `delivery: "answer"` is how such a case is found. And the
+server accepts the answer even if the dialog was answered at the computer a moment earlier, so a
+reply racing a hand-given answer is lost silently; the window is the few milliseconds between
+reading the snapshot and answering. An answer never queues, so it has no `pending_id`, and a
+later correction treats it as what it is — part of a turn that was already running.
+
 ## Known platform quirks
 
 The last two are llmp-specific and matter only if you route Claude Code auth through a proxy
@@ -531,7 +556,9 @@ worth reading either way, because it is what a healthy-looking pool of dead sess
   reference an agent id `/v1/agents` no longer lists, so the router resolves the claude-native
   agent by harness at spawn time and never from a stored id.
 - **`pending_elicitations_count` did not reflect a visibly pending approval card** (observed
-  2026-08-14). Reported upstream; nothing of ours depends on it.
+  2026-08-14). Reported upstream; nothing of ours depends on it. A session parked on an
+  `AskUserQuestion` dialog also reports `running`, not `waiting` (measured 2026-10-10) — the
+  snapshot's `pending_elicitations` list is the only place the dialog shows.
 - **A sleeping session answers `/compact` with success and does not compact.** The compact
   control event relaunches a stopped session's pane, but a pane comes back *empty* — history
   replays on the first message, not at launch — so Claude Code answers "Not enough messages to

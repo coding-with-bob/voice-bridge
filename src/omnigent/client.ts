@@ -192,6 +192,25 @@ export class OmnigentClient {
   }
 
   /**
+   * Answers the `AskUserQuestion` dialog a session is parked on, keyed by question text.
+   * Free text outside the offered options is accepted and reaches the model as "The user
+   * answered: …" (spiked 2026-10-10). The server answers 200 even when the dialog was
+   * already answered elsewhere, so a reply racing a hand-given answer is silently lost —
+   * the window is the few milliseconds between reading the snapshot and this call.
+   */
+  async answerQuestion(
+    sessionId: string,
+    elicitationId: string,
+    answers: Record<string, string>,
+  ): Promise<void> {
+    await this.request(
+      "POST",
+      `/v1/sessions/${encodeURIComponent(sessionId)}/elicitations/${encodeURIComponent(elicitationId)}/resolve`,
+      { action: "accept", content: answers },
+    );
+  }
+
+  /**
    * Preempts the running turn. Deliberately dual-path server-side: it does not enter the
    * queue, so it can cut ahead of items already waiting. It does **not** clear the queue —
    * which is why a correction must know whether its own message is running before using it.

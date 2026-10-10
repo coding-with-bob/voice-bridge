@@ -247,3 +247,70 @@ describe("parseSessionState — the repair's view of a session", () => {
     ).toEqual(["--effort", "high"]);
   });
 });
+
+describe("parseSessionState — a question the session is parked on", () => {
+  /**
+   * The snapshot shape measured live 2026-10-10: a claude-native session parked on an
+   * AskUserQuestion dialog reports "running", no pending_elicitations_count, and one
+   * pending_elicitations entry carrying the structured questions.
+   */
+  const askEntry = {
+    type: "response.elicitation_request",
+    elicitation_id: "elicit_claude_abc",
+    params: {
+      tool_name: "AskUserQuestion",
+      ask_user_question: {
+        questions: [
+          { question: "Which color should the banner be?", options: [{ label: "Red" }] },
+          { question: "Which font?", options: [{ label: "Serif" }] },
+        ],
+      },
+    },
+  };
+
+  test("an AskUserQuestion elicitation becomes the pending question, keyed by its texts", () => {
+    const state = parseSessionState({
+      status: "running",
+      pending_inputs: [],
+      pending_elicitations: [askEntry],
+    });
+    expect(state.pending_question).toEqual({
+      elicitation_id: "elicit_claude_abc",
+      questions: ["Which color should the banner be?", "Which font?"],
+    });
+  });
+
+  test("an approval elicitation is not a question — Q5 keeps those out of reach", () => {
+    const state = parseSessionState({
+      status: "running",
+      pending_inputs: [],
+      pending_elicitations: [
+        { elicitation_id: "elicit_bash", params: { tool_name: "Bash", content_preview: "Bash(rm)" } },
+      ],
+    });
+    expect(state.pending_question).toBeNull();
+  });
+
+  test("a question without usable question texts cannot be answered, so it is not offered", () => {
+    const state = parseSessionState({
+      status: "running",
+      pending_inputs: [],
+      pending_elicitations: [
+        { elicitation_id: "elicit_x", params: { tool_name: "AskUserQuestion" } },
+        {
+          elicitation_id: "elicit_y",
+          params: { tool_name: "AskUserQuestion", ask_user_question: { questions: [{ question: "" }] } },
+        },
+      ],
+    });
+    expect(state.pending_question).toBeNull();
+  });
+
+  test("no elicitations, or a malformed list, means no pending question", () => {
+    expect(parseSessionState({ status: "idle", pending_inputs: [] }).pending_question).toBeNull();
+    expect(
+      parseSessionState({ status: "idle", pending_inputs: [], pending_elicitations: "oops" })
+        .pending_question,
+    ).toBeNull();
+  });
+});
