@@ -182,6 +182,11 @@ export const CONFIG_TEMPLATE = `# Hey Bob — configuration (contract C3).
 # Default: "claude-opus-5".
 # router_model: "claude-opus-5"
 
+# What answers a general-knowledge question directly, without a session (the quick answer).
+# It sees only the question and today's date, and says ROUTE when the question needs more.
+# Default: "claude-sonnet-5-5".
+# quick_answer_model: "claude-sonnet-5-5"
+
 # What every spawned session runs on. Stated here rather than inherited: without the flags,
 # Claude Code takes whatever ~/.claude/settings.json currently holds, so changing your own
 # terminal default would silently change the voice bridge too.
@@ -286,6 +291,7 @@ export const CONFIG_TEMPLATE_KEYS = [
   "default_voice",
   "elevenlabs_speed",
   "router_model",
+  "quick_answer_model",
   "session_model",
   "session_effort",
   "session_models",

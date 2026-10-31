@@ -40,6 +40,12 @@ export const BobConfigSchema = z.strictObject({
   /** Router decision model. Starts at a capable tier; downscaling is a later, evidence-based call. */
   router_model: z.string().min(1),
   /**
+   * The quick answer's model (C8): it answers an orphan question in a few spoken sentences,
+   * with no session, context or tools. Sonnet 5.5 by the owner's choice; Haiku 5.5 measured
+   * 0.6 s faster and was not chosen. Goes through the router's own launcher, so no new auth.
+   */
+  quick_answer_model: z.string().min(1),
+  /**
    * The model every spawned session runs on, stated on the launch rather than inherited.
    * Without `--model` Claude Code falls back to `~/.claude/settings.json`, so the owner
    * changing their own terminal default silently changes the voice bridge too — observed
@@ -139,6 +145,7 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   elevenlabs_speed: 1.0,
   omnigent_url: "http://127.0.0.1:6767",
   router_model: "claude-opus-5",
+  quick_answer_model: "claude-sonnet-5-5",
   session_model: "claude-opus-5",
   session_effort: "high",
   session_models: ["claude-opus-5", "claude-fable-5", "claude-sonnet-5"],

@@ -44,6 +44,11 @@ describe("loadConfig — happy paths", () => {
     expect(loaded.config.omnigent_url).toBe(DEFAULT_CONFIG.omnigent_url);
   });
 
+  /** The owner's choice of answerer (2026-10-30); Haiku was faster and not chosen. */
+  test("the quick answer runs on Sonnet 5.5 unless configured otherwise", () => {
+    expect(loadConfig({ homeDir: dir }).config.quick_answer_model).toBe("claude-sonnet-5-5");
+  });
+
   /**
    * The baked-in defaults are what a machine with no `defaults.yaml` runs on, so they must
    * not carry the first owner's name, language or voice. Anyone's own file overrides all of
