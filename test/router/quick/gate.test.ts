@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  codeGate,
+  type CodeGateSkip,
   jevGate,
   jevState,
   quickLogFor,
@@ -297,5 +299,79 @@ describe("quickLogFor — what the decision log records about the Jev gate", () 
       reason: "jev timeout: no answer within 1500 ms",
     });
     expect(QuickLogSchema.parse(quick)).toEqual(quick);
+  });
+});
+
+describe("codeGate — the deterministic stage before any call", () => {
+  const PARKED = {
+    ts: "2026-10-31T09:55:00.000Z",
+    minutes_ago: 5,
+    request: "run the inbox triage",
+    session_id: "0123456789abcdef",
+    workspace: "/Users/sam/dev/pipeline",
+    placement: "/Users/sam/dev/pipeline",
+    question: "That session waits for approvals. New session, or at the computer?",
+  };
+  const VISUAL = {
+    originTs: "2026-10-31T09:58:00.000Z",
+    changeCount: 12,
+    utterance: "what is on this screenshot",
+    question: "Which session is this for?",
+    minutesAgo: 2,
+  };
+  const CUT = {
+    ts: "2026-10-31T09:59:00.000Z",
+    session_id: "0123456789abcdef",
+    answer_id: null,
+    interrupted_text: "The subtitles are done, and the next step is",
+    unplayed_texts: [],
+  };
+
+  test("an ordinary utterance goes to the classifier", () => {
+    expect(codeGate({ context: context(), utterance: "capital of France", visualCapture: false })).toEqual({
+      path: "jev",
+    });
+  });
+
+  test("the spoken keyword skips the classifier and hands over the remainder", () => {
+    expect(
+      codeGate({ context: context(), utterance: "Quick answer: capital of France", visualCapture: false }),
+    ).toEqual({ path: "keyword", utterance: "capital of France" });
+  });
+
+  /**
+   * Each of these says the utterance is about something already in flight: the answer to a
+   * question a parked request is waiting on, the follow-up to a screenshot, a reaction to the
+   * answer just cut off. None of them is an orphan question, whatever its words.
+   */
+  const skips: Array<[string, Partial<RoutingContext>, boolean, CodeGateSkip]> = [
+    ["a parked request is waiting on an answer", { parked: PARKED }, false, "parked"],
+    ["a visual request is waiting on a clarification", { pending_visual: VISUAL }, false, "pending-visual"],
+    ["the utterance arrives with a clipboard capture", {}, true, "visual-capture"],
+    ["a fresh barge-in is biasing this utterance", { interruption: CUT }, false, "interruption"],
+  ];
+  for (const [name, overrides, visualCapture, reason] of skips) {
+    test(`skipped: ${name}`, () => {
+      expect(codeGate({ context: context(overrides), utterance: "capital of France", visualCapture })).toEqual({
+        path: "skip",
+        reason,
+      });
+    });
+  }
+
+  test("an absent pending_visual is no visual, the same as null", () => {
+    const { pending_visual: _dropped, ...rest } = context();
+    expect(codeGate({ context: rest, utterance: "capital of France", visualCapture: false }).path).toBe("jev");
+  });
+
+  /**
+   * "Outright": a request in flight outranks the keyword. The keyword says what the person
+   * wants from a question; it cannot make the parked request stop waiting for its answer, and
+   * a quick answer spoken over it would leave the park standing and the reply unheard by it.
+   */
+  test("a skip condition outranks the keyword", () => {
+    expect(
+      codeGate({ context: context({ parked: PARKED }), utterance: "quick answer: capital of France", visualCapture: false }),
+    ).toEqual({ path: "skip", reason: "parked" });
   });
 });

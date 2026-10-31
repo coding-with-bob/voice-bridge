@@ -24,6 +24,46 @@ import {
   type QuickScores,
 } from "../../contracts/quick-answer.ts";
 import type { JevCandidate, JevExchange, JevProject, JevResult, JevState } from "./jev.ts";
+import { quickKeyword } from "./keyword.ts";
+
+export type CodeGateSkip = "parked" | "pending-visual" | "visual-capture" | "interruption";
+
+export type CodeGateResult =
+  | { path: "skip"; reason: CodeGateSkip }
+  | { path: "keyword"; utterance: string }
+  | { path: "jev" };
+
+/**
+ * Stage one, deterministic and free: decide before any call whether the quick path is even
+ * a question.
+ *
+ * Skipped outright when the utterance is about something already in flight — a parked
+ * request waiting on its answer, a visual request waiting on a clarification or a capture
+ * arriving with this very utterance, a fresh barge-in. None of those is an orphan question
+ * whatever its words, and each is something the router already knows how to resolve. They
+ * outrank the keyword: the phrase says how the person wants a question answered, not that
+ * the request in flight has stopped waiting.
+ *
+ * `visualCapture` is an input rather than read off the context because the context cannot
+ * hold it: a new capture supersedes the older pending visual, and the router clears
+ * `pending_visual` for exactly that case — so a capture is visible only to the caller.
+ * The parked request and the barge-in are already filtered for freshness by the context
+ * build; anything it offers is live.
+ */
+export function codeGate(input: {
+  context: RoutingContext;
+  utterance: string;
+  visualCapture: boolean;
+}): CodeGateResult {
+  const { context } = input;
+  if (context.parked !== null) return { path: "skip", reason: "parked" };
+  if (input.visualCapture) return { path: "skip", reason: "visual-capture" };
+  if ((context.pending_visual ?? null) !== null) return { path: "skip", reason: "pending-visual" };
+  if (context.interruption !== null) return { path: "skip", reason: "interruption" };
+
+  const keyword = quickKeyword(input.utterance);
+  return keyword.forced ? { path: "keyword", utterance: keyword.utterance } : { path: "jev" };
+}
 
 /** The replay's own caps — part of the state the thresholds were measured on. */
 const MAX_CANDIDATES = 10;
