@@ -8,6 +8,9 @@ import {
   quickVerdict,
 } from "../../../src/router/quick/gate.ts";
 import type { JevResult, JevState } from "../../../src/router/quick/jev.ts";
+import type { JevHistory } from "../../../src/router/quick/gate.ts";
+import type { DecisionLogEntry } from "../../../src/contracts/decision.ts";
+import type { SpokenLogEntry } from "../../../src/contracts/spoken-log.ts";
 import type { CandidateSession, RoutingContext } from "../../../src/router/context.ts";
 import type { Exchange } from "../../../src/router/exchanges.ts";
 import {
@@ -90,6 +93,42 @@ const context = (overrides: Partial<RoutingContext> = {}): RoutingContext => ({
   ...overrides,
 });
 
+/** An executed dispatch to the fixture candidate, unless the row says otherwise. */
+const dispatch = (options: {
+  ts?: string;
+  request: string;
+  utterance?: string;
+  target?: string;
+  executed?: boolean;
+}): DecisionLogEntry => {
+  const target = options.target ?? "0123456789abcdef";
+  const executed = options.executed ?? true;
+  return {
+    ts: options.ts ?? "2026-10-31T09:50:00.000Z",
+    utterance: options.utterance ?? options.request,
+    context_digest: "1 candidates",
+    decision: { action: "continue", session_id: target, request: options.request, ack: "Sent." },
+    latency_ms: 900,
+    model: "claude-opus-5",
+    target_session_id: executed ? target : null,
+    executed,
+    reachback: false,
+    peeked: false,
+    fallback: false,
+  };
+};
+
+const said = (text: string, overrides: Partial<SpokenLogEntry> = {}): SpokenLogEntry => ({
+  ts: "2026-10-31T09:55:00.000Z",
+  session_id: "0123456789abcdef",
+  text,
+  voice: "Samantha",
+  engine: "say",
+  ...overrides,
+});
+
+const history = (overrides: Partial<JevHistory> = {}): JevHistory => ({ decisions: [], spoken: [], ...overrides });
+
 describe("quickVerdict — branch A, a factual question", () => {
   test("opens on a high answerable score with every veto low", () => {
     expect(quickVerdict(FACTUAL)).toEqual({ open: true, branch: "answerable" });
@@ -136,16 +175,20 @@ describe("quickVerdict — branch B, a social act", () => {
 
 describe("jevState — the router's own context, in the shape the replay measured", () => {
   test("carries the utterance and the time it was spoken", () => {
-    const state = jevState(context(), "what is the capital of France", NOW);
+    const state = jevState(context(), "what is the capital of France", NOW, history());
     expect(state.utterance).toBe("what is the capital of France");
     expect(state.now).toBe("2026-10-31T10:00:00.000Z");
   });
 
   test("a candidate is its id prefix, title, workspace, idle minutes, requests and spoken tail", () => {
     const state = jevState(
-      context({ recent_exchanges: [exchange({ utterance: "fix the subtitle timing" })] }),
+      context(),
       "u",
       NOW,
+      history({
+        decisions: [dispatch({ request: "Fix the subtitle timing" })],
+        spoken: [said("The subtitles are done.")],
+      }),
     );
     expect(state.candidates).toEqual([
       {
@@ -153,36 +196,83 @@ describe("jevState — the router's own context, in the shape the replay measure
         title: "subtitle pipeline",
         workspace: "/Users/sam/dev/pipeline",
         minutes_ago: 4,
-        recent_requests: ["fix the subtitle timing"],
+        recent_requests: ["Fix the subtitle timing"],
         spoken_tail: ["The subtitles are done."],
       },
     ]);
   });
 
-  test("a candidate's requests are its last two exchanges, oldest first", () => {
+  /**
+   * The measured state: the cleaned `request` of the session's last two executed dispatches
+   * from the decision log, not the raw utterances of the six recent exchanges. A dispatch
+   * that has dropped out of the exchanges window still counts.
+   */
+  test("a candidate's requests are the cleaned requests of its last two executed dispatches", () => {
     const state = jevState(
-      context({
-        recent_exchanges: [
-          exchange({ id: "x1", utterance: "first" }),
-          exchange({ id: "x2", utterance: "elsewhere", target_session_id: "ffffffffffff" }),
-          exchange({ id: "x3", utterance: "second" }),
-          exchange({ id: "x4", utterance: "third" }),
-        ],
-      }),
+      context({ recent_exchanges: [exchange({ utterance: "uh fix the uh timing" })] }),
       "u",
       NOW,
+      history({
+        decisions: [
+          dispatch({ ts: "2026-10-30T08:00:00.000Z", request: "first" }),
+          dispatch({ ts: "2026-10-30T09:00:00.000Z", request: "elsewhere", target: "ffffffffffff" }),
+          dispatch({ ts: "2026-10-31T08:00:00.000Z", request: "second" }),
+          dispatch({ ts: "2026-10-31T09:00:00.000Z", request: "held back", executed: false }),
+          dispatch({ ts: "2026-10-31T09:50:00.000Z", request: "third", utterance: "uh fix the uh timing" }),
+        ],
+      }),
     );
     expect(state.candidates[0]!.recent_requests).toEqual(["second", "third"]);
   });
 
-  test("truncates the way the replay did: requests at 70, spoken lines at 110", () => {
+  test("a dispatch outside the candidate window, or after the utterance, is not a recent request", () => {
     const state = jevState(
-      context({
-        candidates: [candidate({ spoken_tail: ["s".repeat(200)] })],
-        recent_exchanges: [exchange({ utterance: "r".repeat(100) })],
-      }),
+      context({ candidate_window_days: 14 }),
       "u",
       NOW,
+      history({
+        decisions: [
+          dispatch({ ts: "2026-10-16T09:59:00.000Z", request: "fifteen days ago" }),
+          dispatch({ ts: "2026-10-17T10:01:00.000Z", request: "inside the window" }),
+          dispatch({ ts: "2026-10-31T10:00:01.000Z", request: "from the future" }),
+        ],
+      }),
+    );
+    expect(state.candidates[0]!.recent_requests).toEqual(["inside the window"]);
+  });
+
+  test("a candidate's spoken tail is that session's last two spoken lines, before the utterance", () => {
+    const state = jevState(
+      // The context's own tail is not what the measurement read; the spoken log is.
+      context({ candidates: [candidate({ spoken_tail: ["context tail"] })] }),
+      "u",
+      NOW,
+      history({
+        spoken: [
+          said("one", { ts: "2026-10-31T09:00:00.000Z" }),
+          said("someone else", { ts: "2026-10-31T09:10:00.000Z", session_id: "ffffffffffff" }),
+          said("an ack", { ts: "2026-10-31T09:15:00.000Z", session_id: null }),
+          said("two", { ts: "2026-10-31T09:20:00.000Z" }),
+          said("three", { ts: "2026-10-31T09:30:00.000Z" }),
+          said("after the utterance", { ts: "2026-10-31T10:00:01.000Z" }),
+        ],
+      }),
+    );
+    expect(state.candidates[0]!.spoken_tail).toEqual(["two", "three"]);
+  });
+
+  test("a candidate with no dispatch and nothing spoken has empty lists", () => {
+    const state = jevState(context(), "u", NOW, history());
+    expect(state.candidates[0]!.recent_requests).toEqual([]);
+    expect(state.candidates[0]!.spoken_tail).toEqual([]);
+  });
+
+  test("truncates the way the replay did: requests at 70, spoken lines at 110", () => {
+    const state = jevState(
+      context(),
+      "u",
+      NOW,
+      history({ decisions: [dispatch({ request: "r".repeat(100) })], spoken: [said("s".repeat(200))] }),
     );
     expect(state.candidates[0]!.recent_requests[0]).toBe(`${"r".repeat(70)}…`);
     expect(state.candidates[0]!.spoken_tail[0]).toBe(`${"s".repeat(110)}…`);
@@ -190,12 +280,12 @@ describe("jevState — the router's own context, in the shape the replay measure
 
   test("offers at most ten candidates, most recent first", () => {
     const many = Array.from({ length: 14 }, (_, i) => candidate({ id: `session-${String(i).padStart(2, "0")}`, minutes_since_active: i }));
-    const state = jevState(context({ candidates: many }), "u", NOW);
+    const state = jevState(context({ candidates: many }), "u", NOW, history());
     expect(state.candidates.map((c) => c.id)).toEqual(many.slice(0, 10).map((c) => c.id.slice(0, 8)));
   });
 
   test("a project shows its description and requests only when it has them", () => {
-    const state = jevState(context(), "u", NOW);
+    const state = jevState(context(), "u", NOW, history());
     expect(state.projects).toEqual([
       { name: "pipeline", description: "Video subtitle pipeline", recent_requests: ["fix the subtitle timing"] },
       { name: "notes" },
@@ -217,6 +307,7 @@ describe("jevState — the router's own context, in the shape the replay measure
       }),
       "u",
       NOW,
+      history(),
     );
     expect(state.exchanges).toEqual([
       { id: "x2", minutes_ago: 10, utterance: "start a fresh one", action: "new", target: "01234567", reply: null },
@@ -233,6 +324,7 @@ describe("jevGate — the classifier's answer, or the reason there is none", () 
       context: context(),
       utterance: "capital of France",
       now: NOW,
+      history: history(),
       ask: ask({ ok: true, scores: FACTUAL, usage: null, latency_ms: 190 }),
     });
     expect(result).toEqual({ ok: true, verdict: { open: true, branch: "answerable" }, scores: FACTUAL, latency_ms: 190 });
@@ -244,12 +336,13 @@ describe("jevGate — the classifier's answer, or the reason there is none", () 
       context: context(),
       utterance: "capital of France",
       now: NOW,
+      history: history(),
       ask: async (state) => {
         seen = state;
         return { ok: true, scores: FACTUAL, usage: null, latency_ms: 1 };
       },
     });
-    expect(seen).toEqual(jevState(context(), "capital of France", NOW));
+    expect(seen).toEqual(jevState(context(), "capital of France", NOW, history()));
   });
 
   test("a classifier failure is a reason, not a verdict", async () => {
@@ -257,6 +350,7 @@ describe("jevGate — the classifier's answer, or the reason there is none", () 
       context: context(),
       utterance: "u",
       now: NOW,
+      history: history(),
       ask: ask({ ok: false, kind: "timeout", detail: "no answer within 1500 ms", latency_ms: 1500 }),
     });
     expect(result).toEqual({ ok: false, reason: "jev timeout: no answer within 1500 ms", latency_ms: 1500 });
@@ -267,6 +361,7 @@ describe("jevGate — the classifier's answer, or the reason there is none", () 
       context: context(),
       utterance: "u",
       now: NOW,
+      history: history(),
       ask: async () => {
         throw new Error("boom");
       },

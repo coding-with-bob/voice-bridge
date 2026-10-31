@@ -7,13 +7,14 @@
  * classifier error — is the normal router path. There is deliberately no uncertain band: the
  * non-pass side is already the safe side.
  *
- * Jev is shown the router's own context, not a second derivation of it. The thresholds were
- * measured on the replay script's state, though, and the two are not built identically; each
- * place they differ is named in `jevState` below, because a drift in the scores after wiring
- * starts there.
+ * Jev is shown the router's own context and the logs it was built from. The thresholds were
+ * measured on the replay script's state, so each candidate's lines are derived the way the
+ * replay derived them; what still differs is named in `jevState` below, because a drift in
+ * the scores after wiring starts there.
  */
 import type { CandidateSession, RoutingContext } from "../context.ts";
-import type { Exchange } from "../exchanges.ts";
+import type { DecisionLogEntry } from "../../contracts/decision.ts";
+import type { SpokenLogEntry } from "../../contracts/spoken-log.ts";
 import {
   JEV_MODEL,
   QUICK_BRANCH_A_VETOES,
@@ -95,36 +96,67 @@ export function quickVerdict(scores: QuickScores): QuickGateVerdict {
 }
 
 /**
- * The state Jev judges the utterance against, built from the routing context.
- *
- * Field names and truncations are the replay's (`stateFor()` in the private eval script);
- * the data is the context's. Where the two differ, the context wins — it is what the router
- * itself sees — and the difference is recorded here:
- *
- * - **Candidates** are the context's pool sessions active inside the candidate window, ordered
- *   by pool activity, and `minutes_ago` is minutes since that activity. The replay took the
- *   sessions the decision log had dispatched to in the last 14 days, ordered and aged by the
- *   last dispatch — so sessions opened by hand appear here and did not there, and archived
- *   ones appeared there and do not here.
- * - **A candidate's requests** come from the recent exchanges that targeted it (the last six
- *   decisions, raw utterances). The replay took the cleaned `request` of every dispatch to the
- *   session inside the 14 days. Expect fewer, rawer lines here — often none.
- * - **Projects** are `project_dirs`, whose requests subtract spoken corrections, cover only
- *   the router's 200-entry log tail and resolve `continue` workspaces from unarchived
- *   sessions. The replay read the full log, kept corrected routes, and saw archived sessions.
- * - **Exchanges** are identical: the same builder, the same limit, clarify filtered after it.
+ * The two event logs as `bob route` read them for this utterance, oldest first. The context
+ * has already summarised both for the router's prompt; Jev's candidates need them raw, because
+ * the replay derived each candidate's lines straight from the logs, not from that summary.
  */
-export function jevState(context: RoutingContext, utterance: string, now: Date): JevState {
+export interface JevHistory {
+  /** The decision-log tail the router read (its 200-entry history limit). */
+  decisions: readonly DecisionLogEntry[];
+  /** The spoken entries the router read (the candidate window's daily files). */
+  spoken: readonly SpokenLogEntry[];
+}
+
+/**
+ * The state Jev judges the utterance against, built from the routing context and the logs.
+ *
+ * Field names and truncations are the replay's (`stateFor()` in the private eval script).
+ * Each candidate's lines are derived exactly as the replay derived them; which candidates
+ * there are is the context's, because the pool is the live truth. What that leaves different:
+ *
+ * - **Identical — a candidate's requests**: the `request` of its last two executed dispatches
+ *   inside the candidate window, from the decision log (the raw utterance only for an entry
+ *   without one), head 70. **Its spoken tail**: that session's last two spoken lines, head 110.
+ *   Both stop at the utterance's own moment, as the replay stopped at the row being scored.
+ * - **Nearly identical — the sources' reach**: the router reads a 200-entry decision tail and
+ *   only the candidate window's spoken files; the replay read both logs whole. A session
+ *   whose two latest dispatches are older than 200 entries, or whose last words are older than
+ *   the window, shows fewer lines here.
+ * - **Different — candidate membership and order**: the context's pool sessions active inside
+ *   the window, ordered by pool activity, with `minutes_ago` since that activity. The replay
+ *   took the sessions the decision log had dispatched to in the window, ordered and aged by
+ *   the last dispatch — so sessions opened by hand appear here and did not there, and archived
+ *   ones appeared there and do not here.
+ * - **Different — projects**: `project_dirs`, whose requests subtract spoken corrections, cover
+ *   only the 200-entry tail and resolve `continue` workspaces from unarchived sessions. The
+ *   replay read the full log, kept corrected routes, and saw archived sessions.
+ * - **Identical — exchanges**: the same builder, the same limit, clarify filtered after it.
+ */
+export function jevState(
+  context: RoutingContext,
+  utterance: string,
+  now: Date,
+  history: JevHistory,
+): JevState {
   // A clarify shown as history makes a repeated question read as a continuation of itself
   // (measured 0.59 → 0.07 on the repeated question once hidden). This is the one piece of
   // context logic the router's own prompt does not have.
   const exchanges = context.recent_exchanges.filter((exchange) => exchange.action !== "clarify");
+  const nowMs = now.getTime();
+  const windowMs = context.candidate_window_days * 86_400_000;
+  const dispatches = history.decisions.filter((entry) => {
+    const at = Date.parse(entry.ts);
+    return entry.executed && entry.target_session_id !== null && at < nowMs && nowMs - at <= windowMs;
+  });
+  const spoken = history.spoken.filter(
+    (line) => line.session_id !== null && Date.parse(line.ts) < nowMs,
+  );
   return {
     utterance,
     now: now.toISOString(),
     candidates: context.candidates
       .slice(0, MAX_CANDIDATES)
-      .map((candidate) => jevCandidate(candidate, exchanges)),
+      .map((candidate) => jevCandidate(candidate, dispatches, spoken)),
     projects: context.project_dirs.map(
       ({ name, description, recent_requests }): JevProject => ({
         name,
@@ -147,18 +179,33 @@ export function jevState(context: RoutingContext, utterance: string, now: Date):
   };
 }
 
-function jevCandidate(candidate: CandidateSession, exchanges: Exchange[]): JevCandidate {
+function jevCandidate(
+  candidate: CandidateSession,
+  dispatches: readonly DecisionLogEntry[],
+  spoken: readonly SpokenLogEntry[],
+): JevCandidate {
   return {
     id: candidate.id.slice(0, ID_PREFIX),
     title: candidate.title,
     workspace: candidate.workspace,
     minutes_ago: candidate.minutes_since_active,
-    recent_requests: exchanges
-      .filter((exchange) => exchange.target_session_id === candidate.id)
+    recent_requests: dispatches
+      .filter((entry) => entry.target_session_id === candidate.id)
       .slice(-CANDIDATE_REQUESTS)
-      .map((exchange) => head(exchange.utterance, REQUEST_CHARS)),
-    spoken_tail: candidate.spoken_tail.slice(-CANDIDATE_REQUESTS).map((line) => head(line, SPOKEN_CHARS)),
+      .map((entry) => head(requestOf(entry), REQUEST_CHARS)),
+    spoken_tail: spoken
+      .filter((line) => line.session_id === candidate.id)
+      .slice(-CANDIDATE_REQUESTS)
+      .map((line) => head(line.text, SPOKEN_CHARS)),
   };
+}
+
+/** The cleaned request a dispatch carried; the replay's `request ?? utterance`. */
+function requestOf(entry: DecisionLogEntry): string {
+  const decision = entry.decision;
+  return decision !== null && (decision.action === "new" || decision.action === "continue")
+    ? decision.request
+    : entry.utterance;
 }
 
 export type JevGateResult =
@@ -174,11 +221,12 @@ export async function jevGate(input: {
   context: RoutingContext;
   utterance: string;
   now: Date;
+  history: JevHistory;
   ask: (state: JevState) => Promise<JevResult>;
 }): Promise<JevGateResult> {
   let result: JevResult;
   try {
-    result = await input.ask(jevState(input.context, input.utterance, input.now));
+    result = await input.ask(jevState(input.context, input.utterance, input.now, input.history));
   } catch (error) {
     return { ok: false, reason: `jev threw: ${error instanceof Error ? error.message : String(error)}`, latency_ms: 0 };
   }
