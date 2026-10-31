@@ -460,13 +460,43 @@ describe("codeGate — the deterministic stage before any call", () => {
   });
 
   /**
-   * "Outright": a request in flight outranks the keyword. The keyword says what the person
-   * wants from a question; it cannot make the parked request stop waiting for its answer, and
-   * a quick answer spoken over it would leave the park standing and the reply unheard by it.
+   * The spoken keyword is the owner's explicit instruction about this utterance, so it wins
+   * over a parked request and a fresh barge-in: the person chose to ask a question now, and
+   * the park keeps standing for the next utterance either way.
    */
-  test("a skip condition outranks the keyword", () => {
+  const keywordWins: Array<[string, Partial<RoutingContext>]> = [
+    ["a parked request", { parked: PARKED }],
+    ["a fresh barge-in", { interruption: CUT }],
+    ["both at once", { parked: PARKED, interruption: CUT }],
+  ];
+  for (const [name, overrides] of keywordWins) {
+    test(`the keyword outranks ${name}`, () => {
+      expect(
+        codeGate({ context: context(overrides), utterance: "quick answer: capital of France", visualCapture: false }),
+      ).toEqual({ path: "keyword", utterance: "capital of France" });
+    });
+  }
+
+  /**
+   * A visual take is the one thing the keyword cannot override: the answerer is shown words
+   * only, so a question about an image would be answered without the image.
+   */
+  const visualWins: Array<[string, Partial<RoutingContext>, boolean, CodeGateSkip]> = [
+    ["a pending visual", { pending_visual: VISUAL }, false, "pending-visual"],
+    ["a clipboard capture", {}, true, "visual-capture"],
+    ["a capture over a parked request", { parked: PARKED }, true, "visual-capture"],
+  ];
+  for (const [name, overrides, visualCapture, reason] of visualWins) {
+    test(`${name} still outranks the keyword`, () => {
+      expect(
+        codeGate({ context: context(overrides), utterance: "quick answer: what is this", visualCapture }),
+      ).toEqual({ path: "skip", reason });
+    });
+  }
+
+  test("without the keyword a parked request is reported before a visual, as before", () => {
     expect(
-      codeGate({ context: context({ parked: PARKED }), utterance: "quick answer: capital of France", visualCapture: false }),
+      codeGate({ context: context({ parked: PARKED, pending_visual: VISUAL }), utterance: "u", visualCapture: true }),
     ).toEqual({ path: "skip", reason: "parked" });
   });
 });

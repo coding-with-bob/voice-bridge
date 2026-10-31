@@ -16,6 +16,10 @@ describe("quickKeyword — the spoken override", () => {
     ["quick answer , what is the capital of France", "what is the capital of France"],
     ["  quick answer:what is the capital of France  ", "what is the capital of France"],
     ["gyors   válasz mi Franciaország fővárosa", "mi Franciaország fővárosa"],
+    // Dictation often closes the phrase as a sentence of its own.
+    ["Gyors válasz. Mi a Kuramoto-modell?", "Mi a Kuramoto-modell?"],
+    ["Quick answer. What is the capital of France?", "What is the capital of France?"],
+    ["gyorsválasz .mi Franciaország fővárosa", "mi Franciaország fővárosa"],
   ];
   for (const [spoken, remainder] of forced) {
     test(`forced: ${JSON.stringify(spoken)}`, () => {
@@ -54,5 +58,6 @@ describe("quickKeyword — the spoken override", () => {
   test("the keyword alone is not forced", () => {
     expect(quickKeyword("Quick answer:")).toEqual({ forced: false, utterance: "Quick answer:" });
     expect(quickKeyword("gyors válasz")).toEqual({ forced: false, utterance: "gyors válasz" });
+    expect(quickKeyword("Gyors válasz.")).toEqual({ forced: false, utterance: "Gyors válasz." });
   });
 });

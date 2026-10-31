@@ -23,12 +23,13 @@ export interface KeywordResult {
 
 /**
  * Built once from the table: the phrase at the start, any run of whitespace where the table
- * has a space, then a colon, a comma, whitespace or the end — so "quick answers" and
- * "gyors válaszokat" stay ordinary sentences.
+ * has a space, then a colon, a comma, a period, whitespace or the end — so "quick answers" and
+ * "gyors válaszokat" stay ordinary sentences. The period is there because dictation often
+ * closes the phrase as a sentence of its own: "Gyors válasz. Mi a Kuramoto-modell?"
  */
 const KEYWORD_PATTERN = new RegExp(
   `^\\s*(?:${QUICK_KEYWORDS.map((keyword) => keyword.split(" ").map(escape).join("\\s+")).join("|")})` +
-    `(?:\\s*[:,]|(?=\\s)|$)`,
+    `(?:\\s*[:,.]|(?=\\s)|$)`,
   "iu",
 );
 

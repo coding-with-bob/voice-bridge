@@ -41,9 +41,13 @@ export type CodeGateResult =
  * Skipped outright when the utterance is about something already in flight — a parked
  * request waiting on its answer, a visual request waiting on a clarification or a capture
  * arriving with this very utterance, a fresh barge-in. None of those is an orphan question
- * whatever its words, and each is something the router already knows how to resolve. They
- * outrank the keyword: the phrase says how the person wants a question answered, not that
- * the request in flight has stopped waiting.
+ * whatever its words, and each is something the router already knows how to resolve.
+ *
+ * The spoken keyword outranks the parked request and the barge-in: it is the owner's explicit
+ * instruction about this utterance, and a park keeps standing for the next one either way.
+ * It does not outrank a visual take, because the answerer is shown words only — a question
+ * about an image would be answered without the image. Without the keyword, the order of the
+ * skip reasons is unchanged.
  *
  * `visualCapture` is an input rather than read off the context because the context cannot
  * hold it: a new capture supersedes the older pending visual, and the router clears
@@ -57,13 +61,22 @@ export function codeGate(input: {
   visualCapture: boolean;
 }): CodeGateResult {
   const { context } = input;
-  if (context.parked !== null) return { path: "skip", reason: "parked" };
-  if (input.visualCapture) return { path: "skip", reason: "visual-capture" };
-  if ((context.pending_visual ?? null) !== null) return { path: "skip", reason: "pending-visual" };
-  if (context.interruption !== null) return { path: "skip", reason: "interruption" };
+  const visual: CodeGateSkip | null = input.visualCapture
+    ? "visual-capture"
+    : (context.pending_visual ?? null) !== null
+      ? "pending-visual"
+      : null;
 
+  // With the keyword spoken, only a visual can still stop it, so a visual is the reason given.
   const keyword = quickKeyword(input.utterance);
-  return keyword.forced ? { path: "keyword", utterance: keyword.utterance } : { path: "jev" };
+  if (keyword.forced) {
+    return visual === null ? { path: "keyword", utterance: keyword.utterance } : { path: "skip", reason: visual };
+  }
+
+  if (context.parked !== null) return { path: "skip", reason: "parked" };
+  if (visual !== null) return { path: "skip", reason: visual };
+  if (context.interruption !== null) return { path: "skip", reason: "interruption" };
+  return { path: "jev" };
 }
 
 /** The replay's own caps — part of the state the thresholds were measured on. */
