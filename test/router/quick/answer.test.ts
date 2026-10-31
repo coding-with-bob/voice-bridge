@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  answerLanguage,
   QUICK_ANSWER_SYSTEM_PROMPT,
   QUICK_ANSWER_TIMEOUT_MS,
   quickAnswer,
   quickAnswerSystemPrompt,
+  spokenAnswer,
 } from "../../../src/router/quick/answer.ts";
 import type { ModelCall, ModelRequest } from "../../../src/router/model.ts";
 
@@ -121,5 +123,30 @@ describe("quickAnswer — one call, an answer or a reason to route", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(result.kind).toBe("route");
     if (result.kind === "route") expect(result.reason).toBe("answerer timeout: no answer within 30 ms");
+  });
+});
+
+describe("the spoken prefix — chosen by the language of the answer", () => {
+  const languages: Array<[string, "hu" | "en"]> = [
+    ["Paris is the capital of France.", "en"],
+    ["This is a test, and it is not a long one.", "en"],
+    ["Franciaország fővárosa Párizs.", "hu"],
+    // Dictation and some models drop the accents; the function words still say Hungarian.
+    ["Budapest a fovaros, es nem Debrecen, hogy pontos legyek.", "hu"],
+    ["Ez egy csatolt oszcillator modell.", "hu"],
+    ["", "en"],
+  ];
+  for (const [text, language] of languages) {
+    test(`${JSON.stringify(text)} reads as ${language}`, () => {
+      expect(answerLanguage(text)).toBe(language);
+    });
+  }
+
+  const prefixes = { hu: "Gyors válasz:", en: "Quick answer:" };
+  test("a Hungarian answer is spoken behind the Hungarian prefix", () => {
+    expect(spokenAnswer("Franciaország fővárosa Párizs.", prefixes)).toBe("Gyors válasz: Franciaország fővárosa Párizs.");
+  });
+  test("anything else behind the English one", () => {
+    expect(spokenAnswer("Paris.", prefixes)).toBe("Quick answer: Paris.");
   });
 });

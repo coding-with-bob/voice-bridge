@@ -11,6 +11,7 @@ import { readListenHosts } from "../doctor/bind.ts";
 import { runDoctor, type DoctorReport } from "../doctor/run.ts";
 import { route, type RouteResult } from "../router/route.ts";
 import { claudeCliCall } from "../router/model.ts";
+import { askJev } from "../router/quick/jev.ts";
 import { readConvention, ConventionError } from "../router/convention.ts";
 import { listProjects, PROJECTS_ROOT } from "../router/projects.ts";
 import { collectLogEvents, renderLogEvent, ALL_SOURCES } from "../router/log-view.ts";
@@ -166,6 +167,9 @@ async function runRoute(utterance: string, dryRun: boolean, imageChangeCount?: n
         lockOptions: { pauseExempt: true },
       });
     },
+    // The quick path (C8). The answerer goes through the router's own launcher; Jev reads its
+    // key from the environment or ~/.config/bob/typesafe.env, since PTT starts us bare.
+    quick: { askJev: (state) => askJev(state), answerCall: claudeCliCall },
     ...(dryRun ? { dryRun: true } : {}),
     ...(imageChangeCount === undefined ? {} : { imageChangeCount }),
     assertImageAvailable: checkImageClipboard,
@@ -374,11 +378,15 @@ function printRouteResult(result: RouteResult, dryRun: boolean): void {
         ? `new session in ${result.decision.cwd}${
             result.target_session_id === null ? "" : ` (${result.target_session_id})`
           }`
-        : result.decision.action;
+        : result.decision.action === "answer"
+          ? `answered directly (quick, via ${result.quick?.via ?? "unknown"})`
+          : result.decision.action;
 
   console.log(`${dryRun ? "[dry run] " : ""}${target}${result.fallback ? " [fallback]" : ""}`);
   console.log(`${dryRun ? "would say" : "said"}: ${result.spoken}`);
   if (result.fallback_reason !== undefined) console.log(`reason: ${result.fallback_reason}`);
+  // Tried and abandoned: why the utterance went on to the router after all.
+  if (result.quick?.outcome === "routed") console.log(`quick path: routed (${result.quick.reason ?? "no reason"})`);
   console.log(`decided in ${result.latency_ms}ms · context: ${result.context_digest}`);
 }
 

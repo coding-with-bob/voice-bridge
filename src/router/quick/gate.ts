@@ -17,6 +17,7 @@ import type { DecisionLogEntry } from "../../contracts/decision.ts";
 import type { SpokenLogEntry } from "../../contracts/spoken-log.ts";
 import {
   JEV_MODEL,
+  JEV_TIMEOUT_MS,
   QUICK_BRANCH_A_VETOES,
   QUICK_BRANCH_B_VETOES,
   QUICK_THRESHOLDS,
@@ -229,6 +230,9 @@ export type JevGateResult =
  * Ask Jev and apply the gate. Never throws: `ask` already returns its failures, and a client
  * that throws regardless still only produces a reason — nothing here may stand between an
  * utterance and the router.
+ *
+ * Never waits past the budget either. The real client aborts its own request at the same
+ * 1.5 s, but the router is the one waiting, so the bound is held here, for any `ask`.
  */
 export async function jevGate(input: {
   context: RoutingContext;
@@ -236,12 +240,32 @@ export async function jevGate(input: {
   now: Date;
   history: JevHistory;
   ask: (state: JevState) => Promise<JevResult>;
+  /** Overridable so a test can watch the budget hold without waiting 1.5 s. */
+  budgetMs?: number;
 }): Promise<JevGateResult> {
-  let result: JevResult;
+  const budgetMs = input.budgetMs ?? JEV_TIMEOUT_MS;
+  const started = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), budgetMs);
+  });
+  let result: JevResult | "late";
   try {
-    result = await input.ask(jevState(input.context, input.utterance, input.now, input.history));
+    result = await Promise.race([
+      input.ask(jevState(input.context, input.utterance, input.now, input.history)),
+      late,
+    ]);
   } catch (error) {
     return { ok: false, reason: `jev threw: ${error instanceof Error ? error.message : String(error)}`, latency_ms: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (result === "late") {
+    return {
+      ok: false,
+      reason: `jev timeout: no answer within ${budgetMs} ms`,
+      latency_ms: Math.round(performance.now() - started),
+    };
   }
   if (!result.ok) return { ok: false, reason: `jev ${result.kind}: ${result.detail}`, latency_ms: result.latency_ms };
   return { ok: true, verdict: quickVerdict(result.scores), scores: result.scores, latency_ms: result.latency_ms };

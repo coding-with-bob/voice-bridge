@@ -14,7 +14,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { BobPaths } from "../config/load.ts";
 import type { BobConfig } from "../contracts/config.ts";
-import type { RouterDecision, DecisionLogEntry } from "../contracts/decision.ts";
+import type { RouterDecision, DecisionLogEntry, LoggedDecision } from "../contracts/decision.ts";
+import type { AnswerDecision, QuickLog } from "../contracts/quick-answer.ts";
+import type { SpokenLogEntry } from "../contracts/spoken-log.ts";
 import { candidatesOf, correctionTarget, parseRouterDecision } from "../contracts/decision.ts";
 import type { OmnigentClient } from "../omnigent/client.ts";
 import type { PoolSession } from "../omnigent/parse.ts";
@@ -48,6 +50,9 @@ import { interruptionNote } from "./convention.ts";
 import { readLatestInterruption } from "../say/interruptions.ts";
 import { clearPauseMarker } from "../say/pause.ts";
 import { ClipboardImageError } from "../visual/clipboard.ts";
+import { codeGate, jevGate, quickLogFor, type JevHistory } from "./quick/gate.ts";
+import type { JevResult, JevState } from "./quick/jev.ts";
+import { quickAnswer, spokenAnswer } from "./quick/answer.ts";
 
 /** Own-tool sessions run without approval friction, per D10. */
 export const PERMISSION_MODE = "bypassPermissions";
@@ -107,10 +112,24 @@ export interface RouteDeps {
    * same reason: a row asserts that a watch was asked for without spawning a process.
    */
   startCompactWatch?: typeof spawnCompactWatch;
+  /**
+   * The quick path (C8): the classifier and the answerer. Absent means the quick path is not
+   * wired, and every utterance goes to the router exactly as it did before it existed — which
+   * is what a caller that has no business answering directly (a test, a probe) wants.
+   */
+  quick?: QuickDeps;
+}
+
+export interface QuickDeps {
+  /** One Jev call; the CLI passes `askJev`. Failures come back as results, not throws. */
+  askJev: (state: JevState) => Promise<JevResult>;
+  /** The answerer's call — `claudeCliCall` in production, the router's own launcher. */
+  answerCall: ModelCall;
 }
 
 export interface RouteResult {
-  decision: RouterDecision;
+  /** What was acted on: a router decision, or the quick path's direct answer. */
+  decision: LoggedDecision;
   executed: boolean;
   target_session_id: string | null;
   fallback: boolean;
@@ -130,6 +149,8 @@ export interface RouteResult {
   compacted?: string | null;
   /** The permission guard's intervention, when one happened; mirrors the log entry. */
   permission_guard?: DecisionLogEntry["permission_guard"];
+  /** The quick path's record, when it ran; mirrors the log entry. */
+  quick?: QuickLog;
   latency_ms: number;
   context_digest: string;
 }
@@ -151,11 +172,18 @@ async function routeUnderLock(
   deps: RouteDeps,
   now: () => Date,
 ): Promise<RouteResult> {
-  const { context: baseContext, sessions, decisions } = await gatherContext(deps, now());
+  const { context: baseContext, sessions, decisions, spoken: spokenLog } = await gatherContext(deps, now());
   // A new visual capture supersedes any older unanswered visual clarification. Showing
   // both would let the model pair the old request text with the new clipboard image.
   const routingContext = deps.imageChangeCount === undefined
     ? baseContext : { ...baseContext, pending_visual: null };
+
+  // The quick path runs first and can only answer or step aside: nothing it does reaches a
+  // session, and whatever it abandons, the router below decides as if it had never run.
+  const quick = await tryQuickPath(utterance, routingContext, { decisions, spoken: spokenLog }, deps, now);
+  if (quick.kind === "answered") return answerDirectly(utterance, routingContext, quick, deps, now);
+  const quickRecord = quick.kind === "abandoned" ? quick.record : null;
+
   const attempt = await decide(utterance, routingContext, sessions, deps, now());
   const context = attempt.context;
 
@@ -339,6 +367,7 @@ async function routeUnderLock(
     peeked: attempt.peeked,
     fallback,
     ...(fallbackReason === undefined ? {} : { fallback_reason: fallbackReason }),
+    ...(quickRecord === null ? {} : { quick: quickRecord }),
   };
   appendDecisionEntry(deps.paths.decisionLog, entry);
 
@@ -357,21 +386,7 @@ async function routeUnderLock(
 
   // The ack plays after the entry is on disk: a long playback queue may hold the lock for
   // minutes, and the next routing reads its context from the log, not from this process.
-  try {
-    if (deps.dryRun !== true) {
-      try {
-        await deps.speak(spoken);
-      } catch (error) {
-        // The dispatch and the log entry are already safe; the ack alone is expendable.
-        (deps.warn ?? console.error)(`bob route: could not speak the ack: ${describe(error)}`);
-      }
-    }
-  } finally {
-    // The quiet window `bob hush` opened at the PTT press ends here, whatever happened to
-    // the ack (C7c). The ack is expendable; lifting the pause is not — a queue left muted
-    // until the deadline is the barge-in feature turning into a mute button.
-    clearPauseMarker(deps.config.home_dir);
-  }
+  await speakThenLiftPause(spoken, "ack", deps);
 
   return {
     decision,
@@ -395,7 +410,161 @@ async function routeUnderLock(
     ...(plan?.saturation == null ? {} : { saturation: plan.saturation }),
     ...(plan?.compact == null ? {} : { compacted: plan.compact }),
     ...(permission?.record == null ? {} : { permission_guard: permission.record }),
+    ...(quickRecord === null ? {} : { quick: quickRecord }),
     latency_ms: attempt.latencyMs,
+    context_digest: context.digest,
+  };
+}
+
+/**
+ * Speak, then end the quiet window — for the ack and the direct answer alike.
+ *
+ * Skipped on a dry run. The spoken line is expendable: by now the entry is on disk and any
+ * dispatch has happened. Lifting the pause is not — the window `bob hush` opened at the PTT
+ * press ends here whatever happened to the speech (C7c), because a queue left muted until the
+ * deadline is the barge-in feature turning into a mute button.
+ */
+async function speakThenLiftPause(text: string, what: "ack" | "answer", deps: RouteDeps): Promise<void> {
+  try {
+    if (deps.dryRun !== true) {
+      try {
+        await deps.speak(text);
+      } catch (error) {
+        (deps.warn ?? console.error)(`bob route: could not speak the ${what}: ${describe(error)}`);
+      }
+    }
+  } finally {
+    clearPauseMarker(deps.config.home_dir);
+  }
+}
+
+type QuickAttempt =
+  /** Not wired, or the code gate skipped it: nothing was asked and nothing is recorded. */
+  | { kind: "not-tried" }
+  | { kind: "answered"; answer: string; record: QuickLog; latencyMs: number }
+  /** Tried and given up on; the record says why, on the ordinary entry. */
+  | { kind: "abandoned"; record: QuickLog };
+
+/**
+ * Stages one to three of the quick path: the code gate, then the classifier unless the
+ * keyword forced it, then the answerer.
+ *
+ * Bounded and unbreakable, because the router waits on it for every utterance. The classifier
+ * cannot cost more than its 1.5 s budget (the gate holds it) and the answerer not more than
+ * its 20 s (it holds its own); both return failures rather than throwing, and anything that
+ * throws regardless lands in the catch below as a reason. "Never crash into silence" applies
+ * to an optimisation first of all.
+ */
+async function tryQuickPath(
+  utterance: string,
+  context: RoutingContext,
+  history: JevHistory,
+  deps: RouteDeps,
+  now: () => Date,
+): Promise<QuickAttempt> {
+  const quick = deps.quick;
+  if (quick === undefined) return { kind: "not-tried" };
+
+  let record: QuickLog | null = null;
+  try {
+    // A capture arriving with this utterance is the caller's fact, not the context's: the
+    // router has just cleared the pending visual for exactly that case.
+    const gate = codeGate({ context, utterance, visualCapture: deps.imageChangeCount !== undefined });
+    if (gate.path === "skip") return { kind: "not-tried" };
+
+    let question: string;
+    if (gate.path === "keyword") {
+      record = { via: "keyword" };
+      question = gate.utterance;
+    } else {
+      record = quickLogFor(
+        await jevGate({ context, utterance, now: now(), history, ask: quick.askJev }),
+      );
+      if (record.outcome !== undefined) return { kind: "abandoned", record };
+      question = utterance;
+    }
+
+    const answer = await quickAnswer({
+      utterance: question,
+      now: now(),
+      model: deps.config.quick_answer_model,
+      modelCall: quick.answerCall,
+    });
+    if (answer.kind === "route") return { kind: "abandoned", record: abandoned(record, answer.reason) };
+    return { kind: "answered", answer: answer.text, record, latencyMs: answer.latency_ms };
+  } catch (error) {
+    const reason = `quick path failed: ${describe(error)}`;
+    (deps.warn ?? console.error)(`bob route: ${reason}`);
+    // Before the gate said which way it went there is no record to write: the C8 record is
+    // keyed by how the path ran, and inventing a `via` would misreport it.
+    return record === null ? { kind: "not-tried" } : { kind: "abandoned", record: abandoned(record, reason) };
+  }
+}
+
+/** A passing record turned into an abandoned one, keeping what the classifier saw. */
+function abandoned(record: QuickLog, reason: string): QuickLog {
+  return { ...record, outcome: "routed", reason };
+}
+
+/**
+ * The quick path answered: log it, say it, done. No session is created and nothing is posted.
+ *
+ * The entry is the C8 answer shape — sessionless, never executed, so it can never count as a
+ * dispatch in the recency derivation. `model` and `latency_ms` are the answerer's, the
+ * call that produced what was said; the classifier's own are in `quick`. A standing park
+ * or barge-in is untouched: the keyword answered a question, and the request in flight is
+ * still waiting for the next utterance.
+ */
+async function answerDirectly(
+  utterance: string,
+  context: RoutingContext,
+  quick: Extract<QuickAttempt, { kind: "answered" }>,
+  deps: RouteDeps,
+  now: () => Date,
+): Promise<RouteResult> {
+  const spoken = spokenAnswer(quick.answer, {
+    hu: deps.config.quick_answer_prefix_hu,
+    en: deps.config.quick_answer_prefix_en,
+  });
+  const decision: AnswerDecision = { action: "answer", answer: quick.answer, spoken };
+  const entry: DecisionLogEntry = {
+    ts: now().toISOString(),
+    utterance,
+    context_digest: context.digest,
+    decision,
+    latency_ms: quick.latencyMs,
+    model: deps.config.quick_answer_model,
+    target_session_id: null,
+    executed: false,
+    pending_id: null,
+    ...(context.interruption === null
+      ? {}
+      : {
+          interruption: {
+            ts: context.interruption.ts,
+            session_id: context.interruption.session_id,
+            answer_id: context.interruption.answer_id,
+            interrupted_text: context.interruption.interrupted_text,
+          },
+        }),
+    reachback: false,
+    peeked: false,
+    fallback: false,
+    quick: quick.record,
+  };
+  appendDecisionEntry(deps.paths.decisionLog, entry);
+  await speakThenLiftPause(spoken, "answer", deps);
+
+  return {
+    decision,
+    executed: false,
+    target_session_id: null,
+    fallback: false,
+    reachback: false,
+    peeked: false,
+    spoken,
+    quick: quick.record,
+    latency_ms: quick.latencyMs,
     context_digest: context.digest,
   };
 }
@@ -429,7 +598,13 @@ function clarifiedInstead(plan: SaturationPlan): SaturationPlan["saturation"] {
 async function gatherContext(
   deps: RouteDeps,
   now: Date,
-): Promise<{ context: RoutingContext; sessions: PoolSession[]; decisions: DecisionLogEntry[] }> {
+): Promise<{
+  context: RoutingContext;
+  sessions: PoolSession[];
+  decisions: DecisionLogEntry[];
+  /** The spoken entries the context was built from; the quick gate reads them raw. */
+  spoken: SpokenLogEntry[];
+}> {
   let sessions: PoolSession[];
   try {
     sessions = await deps.client.listSessions();
@@ -452,6 +627,7 @@ async function gatherContext(
   return {
     sessions,
     decisions,
+    spoken,
     context: buildContext({
       sessions,
       spoken,

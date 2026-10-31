@@ -356,6 +356,25 @@ describe("jevGate — the classifier's answer, or the reason there is none", () 
     expect(result).toEqual({ ok: false, reason: "jev timeout: no answer within 1500 ms", latency_ms: 1500 });
   });
 
+  /**
+   * The router waits on this call, so its budget is the gate's to hold, not the client's: a
+   * client that never settles still costs at most the budget.
+   */
+  test("a classifier that never answers is cut off at the budget", async () => {
+    const started = performance.now();
+    const result = await jevGate({
+      context: context(),
+      utterance: "u",
+      now: NOW,
+      history: history(),
+      budgetMs: 20,
+      ask: () => new Promise(() => {}),
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe("jev timeout: no answer within 20 ms");
+  });
+
   test("a client that throws anyway cannot get past the gate", async () => {
     const result = await jevGate({
       context: context(),

@@ -347,7 +347,7 @@ session's workspace is fixed at birth; `PATCH /v1/sessions/{id}` has no `workspa
 | Command | What it does |
 |---|---|
 | `bob init` | Create the state home — directories, the C6 convention file, a fully commented `defaults.yaml`. Idempotent and never overwrites; a second run is an inventory. `--home <dir>` for a home other than `$BOB_HOME`/`~/bob`, `--json`. |
-| `bob route "<utterance>"` | Decide where the utterance goes, dispatch it, speak an acknowledgement, exit. `--dry-run` decides and logs without touching the pool or the speakers; `--json` for the full decision. |
+| `bob route "<utterance>"` | Decide where the utterance goes, dispatch it, speak an acknowledgement, exit — or, for a general-knowledge question that belongs nowhere, answer it directly (the quick path below). `--dry-run` decides and logs without touching the pool or the speakers (the quick path's classifier and answerer still run, nothing is spoken); `--json` for the full decision. |
 | `bob dictate <audio-file>` | Transcribe a recording with ElevenLabs Scribe, then run the same route pipeline on the transcript — the PTT entry's second half. Silence routes nothing and exits 0. `--stt-only` prints the transcript without routing; `--dry-run` and `--json` as on `route`. `--visual-change-count <n>` requires the selected image to remain on the clipboard and adds its guard to the session message. Needs the `ELEVENLABS_API_KEY` with the **speech_to_text** permission enabled; `ELEVENLABS_STT_MODEL_ID` overrides the model (default `scribe_v2`). |
 | `bob image-check <change-count>` | Verify that the exact clipboard generation named by a visual request still contains an image. The destination session runs this before using the image; a changed clipboard fails closed. |
 | `bob hush` | Barge-in: kill the answer that is playing (and the queued chunks of that same answer), write the interruption record, pause the queue. Audio only — never touches a session. PTT fires it before the recorder starts. `--json`. |
@@ -378,7 +378,7 @@ that directory. **Changing one is a deliberate commit touching the contract and 
 | **C5** | router decision | A discriminated union, so a structurally valid but *unexecutable* decision is impossible. Executability (does the session exist, is the path a directory?) is checked separately, before any side effect. |
 | **C6** | speak-on-finish | One canonical text in `~/bob/CLAUDE.md`, injected verbatim into every spawned session. A delimited block rides **every** routed message: it carries the session id, and — since only the router writes it — marks the request as *spoken*, which is what tells the session to answer out loud. The convention marks it transport metadata, never content. |
 | **C7** | playback queue | The interruption record stores only the *unheard* side; the heard side is C2's job, and the two must not disagree. The sentence playing when a barge-in lands counts as unheard — better repeated than dropped. |
-| **C8** | quick answer | The Jev gate is a measured artifact: question texts, thresholds and timeout are frozen, and changing one re-runs the replay. `answer` lives in the decision log, never in the router model's vocabulary, and an answer entry is sessionless — it can never count as a dispatch. Contract only so far; the router does not take the quick path yet. |
+| **C8** | quick answer | The Jev gate is a measured artifact: question texts, thresholds and timeout are frozen, and changing one re-runs the replay. `answer` lives in the decision log, never in the router model's vocabulary, and an answer entry is sessionless — it can never count as a dispatch. `bob route` runs it before the router model; the replay fixture and the live trial are the evidence. |
 
 **The router addresses; it never interprets the domain.** It answers two questions — does a
 pooled session already hold this context, and if not, where should a new one be born — and
@@ -543,6 +543,30 @@ server accepts the answer even if the dialog was answered at the computer a mome
 reply racing a hand-given answer is lost silently; the window is the few milliseconds between
 reading the snapshot and answering. An answer never queues, so it has no `pending_id`, and a
 later correction treats it as what it is — part of a turn that was already running.
+
+## A question that belongs nowhere is answered directly
+
+"Sorold föl Magyarország megyéit" needs no session, file or tool, yet as an ordinary routing it
+cost a decision, a session birth and a session answer — about 20 s to first audio. The quick path
+(C8) answers such orphan questions before the router model is asked, in three stages:
+
+1. **Code gate.** A parked request, a pending visual, a clipboard capture or a fresh barge-in
+   means the utterance is about something in flight: skipped. A leading *gyors válasz* /
+   *gyorsválasz* / *quick answer* (with `:`, `,` or `.` after it, or none) forces the quick path
+   past the classifier and wins over a park or a barge-in — though not over a visual, since the
+   answerer sees words only.
+2. **Jev gate.** One call to TypeSafe System One with the router's own context and eight frozen
+   questions, 1.5 s budget, no retry; it opens only on a clear pass. The key is
+   `TYPESAFE_API_KEY` from the environment or `~/.config/bob/typesafe.env`, because PTT starts
+   `bob route` with a bare environment.
+3. **Answerer.** `quick_answer_model` (Sonnet 5.5) through the router's own launcher, shown only
+   the stripped question and the date, 20 s budget. It replies `ROUTE` when the answer would need
+   a file, a session, the screen, a tool or the person's own data.
+
+An answer is spoken behind `quick_answer_prefix_hu` / `quick_answer_prefix_en` and logged as a
+sessionless `answer` entry; nothing is created or posted. Every non-pass — a closed gate, a
+classifier error or timeout, `ROUTE`, an answerer failure — goes on to the router as if the quick
+path had never run, with `quick.outcome: "routed"` and the reason on the ordinary entry.
 
 ## Known platform quirks
 

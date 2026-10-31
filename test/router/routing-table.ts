@@ -27,6 +27,8 @@ import type { DecisionLogEntry } from "../../src/contracts/decision.ts";
 import { OmnigentError, type CreateSessionOptions } from "../../src/omnigent/client.ts";
 import type { CompactWatchInput } from "../../src/router/compact-watch.ts";
 import type { Fill } from "../../src/router/saturation.ts";
+import type { JevResult } from "../../src/router/quick/jev.ts";
+import type { QuickScores } from "../../src/contracts/quick-answer.ts";
 
 /**
  * The placement vocabulary the rows route against.
@@ -50,7 +52,7 @@ export function cleanupProjectDirs(): void {
 }
 
 export interface RoutingExpectation {
-  action: "continue" | "new" | "clarify" | "undo";
+  action: "continue" | "new" | "clarify" | "undo" | "answer";
   session_id?: string;
   /** The session a compaction was asked for before the dispatch, or null for none. */
   compacted?: string | null;
@@ -87,6 +89,16 @@ export interface RoutingExpectation {
   corrects?: string;
   /** The actual destination message must carry this image marker, not merely the request text. */
   image_change_count?: number;
+  /**
+   * The quick path's record, asserted whole when set: how it ran, and — on a routed row —
+   * that it was abandoned and why. `null` asserts the quick path left no record at all.
+   */
+  quick?: { via: "keyword" | "jev"; outcome?: "routed"; reason?: string } | null;
+  /** Whether the classifier and the answerer were asked at all. */
+  jevAsked?: boolean;
+  answererAsked?: boolean;
+  /** What was said out loud, exactly. */
+  spoken?: string;
 }
 
 export interface RoutingCase {
@@ -112,6 +124,11 @@ export interface RoutingCase {
   compactFails?: boolean;
   /** The target's runner is offline, so a compaction would be a no-op the API still blesses. */
   asleep?: boolean;
+  /**
+   * The quick path, mocked: what the classifier returns and what the answerer replies. Absent
+   * means the quick path is not wired at all, which is every row written before it existed.
+   */
+  quick?: { jev: JevResult; answer: string };
 }
 
 const NOW = new Date("2026-08-15T12:00:00.000Z");
@@ -223,6 +240,42 @@ const divertedDispatch: DecisionLogEntry = {
   fallback: false,
 };
 
+
+/** A clean factual question as the classifier scores one: every veto low, answerable high. */
+const QUICK_SCORES: QuickScores = {
+  continues_listed: 0.1,
+  depends_on_prior: 0.1,
+  needs_capability: 0.1,
+  about_own_setup: 0.1,
+  is_work_instruction: 0.1,
+  is_social_act: 0.0,
+  wants_long_answer: 0.1,
+  general_knowledge_answerable: 0.9,
+};
+const QUICK_PASS: JevResult = { ok: true, scores: QUICK_SCORES, usage: null, latency_ms: 190 };
+
+/** A request the permission guard held back three minutes ago, still waiting on its answer. */
+const quickPark: DecisionLogEntry = {
+  ts: new Date(minutesAgo(3) * 1000).toISOString(),
+  utterance: "re-run the subtitle export",
+  context_digest: "1 candidates",
+  decision: { action: "clarify", question: "That session waits for approvals. New session, or at the computer?" },
+  decision_as_routed: {
+    action: "continue",
+    session_id: "sess-subtitles",
+    request: "Re-run the subtitle export",
+    ack: "Sent.",
+    request_kind: "invocation",
+  },
+  permission_guard: { session_id: "sess-subtitles", outcome: "parked" },
+  latency_ms: 900,
+  model: "claude-opus-5",
+  target_session_id: null,
+  executed: false,
+  reachback: false,
+  peeked: false,
+  fallback: false,
+};
 
 export const ROUTING_TABLE: RoutingCase[] = [
   {
@@ -1115,6 +1168,121 @@ export const ROUTING_TABLE: RoutingCase[] = [
     mockOnly: true,
   },
 
+  // --- The quick path (C8): answered before the router, or abandoned to it ----------------
+  {
+    name: "quick: the spoken keyword answers directly, past the classifier",
+    sessions: [subtitleSession],
+    spoken: [spoke("sess-subtitles", "The subtitle timing is fixed.", minutesAgo(4))],
+    utterance: "Gyors válasz. Mi a Kuramoto-modell?",
+    scripted: [],
+    quick: { jev: QUICK_PASS, answer: "A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le." },
+    expect: {
+      action: "answer",
+      spoken: "Gyors válasz: A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le.",
+      quick: { via: "keyword" },
+      jevAsked: false,
+      answererAsked: true,
+    },
+    mockOnly: true,
+  },
+  {
+    name: "quick: an open gate answers directly",
+    sessions: [subtitleSession],
+    spoken: [spoke("sess-subtitles", "The subtitle timing is fixed.", minutesAgo(4))],
+    utterance: "What does it mean that a school is COBIS accredited?",
+    scripted: [],
+    quick: { jev: QUICK_PASS, answer: "It means the school is a member of the Council of British International Schools." },
+    expect: {
+      action: "answer",
+      spoken: "Quick answer: It means the school is a member of the Council of British International Schools.",
+      quick: { via: "jev" },
+      jevAsked: true,
+      answererAsked: true,
+    },
+    mockOnly: true,
+  },
+  {
+    name: "quick: the answerer's ROUTE hands the utterance to the router",
+    sessions: [subtitleSession],
+    spoken: [spoke("sess-subtitles", "The subtitle timing is fixed.", minutesAgo(4))],
+    utterance: "How many invoices did I send last month?",
+    scripted: [
+      { action: "new", cwd: join(PROJECTS_ROOT, "pipeline"), request: "Count last month's invoices", ack: "New session: pipeline." },
+    ],
+    quick: { jev: QUICK_PASS, answer: "ROUTE" },
+    expect: {
+      action: "new",
+      cwd: join(PROJECTS_ROOT, "pipeline"),
+      quick: { via: "jev", outcome: "routed", reason: "answerer said ROUTE" },
+      jevAsked: true,
+      answererAsked: true,
+    },
+    mockOnly: true,
+  },
+  {
+    name: "quick: a classifier timeout is the ordinary router path",
+    sessions: [subtitleSession],
+    spoken: [spoke("sess-subtitles", "The subtitle timing is fixed.", minutesAgo(4))],
+    utterance: "What is the capital of France?",
+    scripted: [
+      { action: "new", cwd: "HOME_DIR", request: "What is the capital of France?", ack: "New session." },
+    ],
+    quick: {
+      jev: { ok: false, kind: "timeout", detail: "no answer within 1500 ms", latency_ms: 1500 },
+      answer: "Paris.",
+    },
+    expect: {
+      action: "new",
+      cwd: "HOME_DIR",
+      quick: { via: "jev", outcome: "routed", reason: "jev timeout: no answer within 1500 ms" },
+      jevAsked: true,
+      answererAsked: false,
+    },
+    mockOnly: true,
+  },
+  {
+    // The park's question is waiting for this very utterance; whatever its words, it is not
+    // an orphan, so neither the classifier nor the answerer hears it.
+    name: "quick: a parked request without the keyword goes to the router untouched",
+    sessions: [subtitleSession],
+    decisions: [quickPark],
+    utterance: "What is the capital of France?",
+    scripted: [
+      {
+        action: "new",
+        cwd: join(PROJECTS_ROOT, "website"),
+        request: "Re-run the subtitle export",
+        ack: "New session: website.",
+        resolves_park: true,
+      },
+    ],
+    quick: { jev: QUICK_PASS, answer: "Paris." },
+    expect: {
+      action: "new",
+      cwd: join(PROJECTS_ROOT, "website"),
+      quick: null,
+      jevAsked: false,
+      answererAsked: false,
+    },
+    mockOnly: true,
+  },
+  {
+    // The keyword is the owner's instruction about this utterance; the park keeps standing.
+    name: "quick: the keyword answers even over a parked request",
+    sessions: [subtitleSession],
+    decisions: [quickPark],
+    utterance: "Quick answer: what is the capital of France?",
+    scripted: [],
+    quick: { jev: QUICK_PASS, answer: "Paris is the capital of France." },
+    expect: {
+      action: "answer",
+      spoken: "Quick answer: Paris is the capital of France.",
+      quick: { via: "keyword" },
+      jevAsked: false,
+      answererAsked: true,
+    },
+    mockOnly: true,
+  },
 ];
 
 export interface RunOutcome {
@@ -1127,6 +1295,9 @@ export interface RunOutcome {
   watches: CompactWatchInput[];
   /** The throwaway state home this row ran in; `HOME_DIR` expectations resolve to it. */
   homeDir: string;
+  /** How often the mocked classifier and answerer were asked. */
+  jevCalls: number;
+  answerCalls: number;
 }
 
 /** Runs one row in a throwaway state home, so rows cannot see each other's logs. */
@@ -1144,6 +1315,9 @@ export async function runCase(
     const compacted: string[] = [];
     const watches: CompactWatchInput[] = [];
     let round = 0;
+    let jevCalls = 0;
+    let answerCalls = 0;
+    const quick = testCase.quick;
 
     const deps: RouteDeps = {
       client: {
@@ -1216,6 +1390,20 @@ export async function runCase(
         watches.push(input);
         return true;
       },
+      ...(quick === undefined
+        ? {}
+        : {
+            quick: {
+              askJev: async () => {
+                jevCalls += 1;
+                return quick.jev;
+              },
+              answerCall: async () => {
+                answerCalls += 1;
+                return { raw: quick.answer, latencyMs: 15 };
+              },
+            },
+          }),
     };
 
     return {
@@ -1225,6 +1413,8 @@ export async function runCase(
       compacted,
       watches,
       homeDir: home,
+      jevCalls,
+      answerCalls,
     };
   } finally {
     rmSync(home, { recursive: true, force: true });

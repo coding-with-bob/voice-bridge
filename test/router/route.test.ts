@@ -14,6 +14,8 @@ import type { PoolSession } from "../../src/omnigent/parse.ts";
 import type { ModelCall } from "../../src/router/model.ts";
 import type { CreateSessionOptions } from "../../src/omnigent/client.ts";
 import { ClipboardImageError } from "../../src/visual/clipboard.ts";
+import { JEV_MODEL, type QuickLog, type QuickScores } from "../../src/contracts/quick-answer.ts";
+import type { JevResult, JevState } from "../../src/router/quick/jev.ts";
 
 let home: string;
 let workspace: string;
@@ -919,5 +921,249 @@ describe("answering a request the guard parked", () => {
     });
     await route("do the thing", deps);
     expect(logOf().at(-1)!.resolves_park).toBeUndefined();
+  });
+});
+
+describe("the quick path — answered directly, before the router", () => {
+  const FACTUAL: QuickScores = {
+    continues_listed: 0.1,
+    depends_on_prior: 0.1,
+    needs_capability: 0.1,
+    about_own_setup: 0.1,
+    is_work_instruction: 0.1,
+    is_social_act: 0.0,
+    wants_long_answer: 0.1,
+    general_knowledge_answerable: 0.9,
+  };
+  const passing: JevResult = { ok: true, scores: FACTUAL, usage: null, latency_ms: 190 };
+  const answering = (raw: string): ModelCall => async () => ({ raw, latencyMs: 2100 });
+  const unusedRouter: ModelCall = async () => {
+    throw new Error("the router model must not be asked");
+  };
+
+  test("an open gate answers: spoken behind the prefix, logged sessionless, nothing dispatched", async () => {
+    const { deps, spoken, messages, created } = harness({
+      modelCall: unusedRouter,
+      quick: { askJev: async () => passing, answerCall: answering("Paris is the capital of France.") },
+    });
+    const result = await route("what is the capital of France", deps);
+
+    expect(result.decision).toEqual({
+      action: "answer",
+      answer: "Paris is the capital of France.",
+      spoken: "Quick answer: Paris is the capital of France.",
+    });
+    expect(result.spoken).toBe("Quick answer: Paris is the capital of France.");
+    expect(spoken).toEqual(["Quick answer: Paris is the capital of France."]);
+    expect(messages).toEqual([]);
+    expect(created).toEqual([]);
+    expect(result.executed).toBe(false);
+    expect(result.target_session_id).toBeNull();
+    expect(result.quick).toEqual({ via: "jev", scores: FACTUAL, model: JEV_MODEL, latency_ms: 190 });
+
+    // The entry passes the C8 schema on the way back in, so it is a well-formed answer.
+    const entry = logOf().at(-1)!;
+    expect(entry.decision?.action).toBe("answer");
+    expect(entry.executed).toBe(false);
+    expect(entry.target_session_id).toBeNull();
+    expect(entry.model).toBe(DEFAULT_CONFIG.quick_answer_model);
+    expect(entry.latency_ms).toBe(2100);
+    expect(entry.quick).toEqual(result.quick!);
+  });
+
+  test("the keyword skips the classifier and hands the answerer the remainder only", async () => {
+    let asked = 0;
+    let question = "";
+    const { deps, spoken } = harness({
+      modelCall: unusedRouter,
+      quick: {
+        askJev: async () => {
+          asked += 1;
+          return passing;
+        },
+        answerCall: async (request) => {
+          question = request.user;
+          return { raw: "A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le.", latencyMs: 1 };
+        },
+      },
+    });
+    const result = await route("Gyors válasz. Mi a Kuramoto-modell?", deps);
+
+    expect(asked).toBe(0);
+    expect(question).toBe("Mi a Kuramoto-modell?");
+    expect(spoken).toEqual(["Gyors válasz: A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le."]);
+    expect(result.quick).toEqual({ via: "keyword" });
+    expect(logOf().at(-1)!.utterance).toBe("Gyors válasz. Mi a Kuramoto-modell?");
+  });
+
+  test("the answerer's ROUTE goes on to the router, and the routed entry says why", async () => {
+    const { deps, messages } = harness({
+      quick: { askJev: async () => passing, answerCall: answering("ROUTE") },
+    });
+    const result = await route("what is on my calendar", deps);
+
+    expect(result.decision.action).toBe("continue");
+    expect(messages.map((message) => message.id)).toEqual(["s1"]);
+    const quick: QuickLog = {
+      via: "jev",
+      scores: FACTUAL,
+      model: JEV_MODEL,
+      latency_ms: 190,
+      outcome: "routed",
+      reason: "answerer said ROUTE",
+    };
+    expect(result.quick).toEqual(quick);
+    expect(logOf().at(-1)!.quick).toEqual(quick);
+  });
+
+  test("a closed gate routes without asking the answerer", async () => {
+    let answered = 0;
+    const { deps } = harness({
+      quick: {
+        askJev: async () => ({ ...passing, scores: { ...FACTUAL, continues_listed: 0.9 } }),
+        answerCall: async () => {
+          answered += 1;
+          return { raw: "x", latencyMs: 1 };
+        },
+      },
+    });
+    const result = await route("and the next one", deps);
+    expect(answered).toBe(0);
+    expect(result.decision.action).toBe("continue");
+    expect(result.quick).toMatchObject({ via: "jev", outcome: "routed", reason: "gate closed" });
+  });
+
+  test("a code-gate skip asks nothing and records nothing", async () => {
+    appendInterruption(home, {
+      ts: new Date(NOW.getTime() - 30_000).toISOString(),
+      session_id: "s1",
+      answer_id: null,
+      interrupted_text: "The subtitles are done, and",
+      unplayed_texts: [],
+    });
+    let asked = 0;
+    const { deps } = harness({
+      quick: {
+        askJev: async () => {
+          asked += 1;
+          return passing;
+        },
+        answerCall: answering("x"),
+      },
+    });
+    const result = await route("what is the capital of France", deps);
+    expect(asked).toBe(0);
+    expect(result.quick).toBeUndefined();
+    expect(logOf().at(-1)!.quick).toBeUndefined();
+  });
+
+  test("without quick deps the router runs exactly as before", async () => {
+    const { deps } = harness();
+    const result = await route("what is the capital of France", deps);
+    expect(result.decision.action).toBe("continue");
+    expect(result.quick).toBeUndefined();
+  });
+
+  test("a dry run asks and logs the answer but speaks nothing", async () => {
+    const { deps, spoken } = harness({
+      dryRun: true,
+      modelCall: unusedRouter,
+      quick: { askJev: async () => passing, answerCall: answering("Paris.") },
+    });
+    const result = await route("what is the capital of France", deps);
+    expect(result.decision.action).toBe("answer");
+    expect(result.spoken).toBe("Quick answer: Paris.");
+    expect(spoken).toEqual([]);
+    expect(logOf().at(-1)!.decision?.action).toBe("answer");
+  });
+
+  test("the answer lifts the quiet window, like an ack", async () => {
+    writePauseMarker(home, NOW);
+    const { deps } = harness({
+      modelCall: unusedRouter,
+      quick: { askJev: async () => passing, answerCall: answering("Paris.") },
+    });
+    await route("what is the capital of France", deps);
+    expect(existsSync(pauseMarkerPath(home))).toBe(false);
+  });
+
+  test("an answer that could not be spoken is still logged and returned", async () => {
+    const warnings: string[] = [];
+    const { deps } = harness({
+      modelCall: unusedRouter,
+      speak: async () => {
+        throw new Error("no audio device");
+      },
+      warn: (message) => void warnings.push(message),
+      quick: { askJev: async () => passing, answerCall: answering("Paris.") },
+    });
+    const result = await route("what is the capital of France", deps);
+    expect(result.decision.action).toBe("answer");
+    expect(logOf().at(-1)!.decision?.action).toBe("answer");
+    expect(warnings.join("\n")).toContain("no audio device");
+  });
+
+  /** "Never crash into silence": a quick path that blows up is a reason, and the router runs. */
+  test("a quick path that throws anywhere still routes", async () => {
+    const { deps, messages } = harness({
+      quick: {
+        askJev: async () => {
+          throw new Error("jev exploded");
+        },
+        answerCall: async () => {
+          throw new Error("answerer exploded");
+        },
+      },
+    });
+    const result = await route("what is the capital of France", deps);
+    expect(messages.map((message) => message.id)).toEqual(["s1"]);
+    expect(result.quick).toMatchObject({ via: "jev", outcome: "routed" });
+    expect(result.quick?.reason).toContain("jev exploded");
+
+    const keyworded = harness({
+      quick: {
+        askJev: async () => passing,
+        answerCall: async () => {
+          throw new Error("answerer exploded");
+        },
+      },
+    });
+    const routed = await route("quick answer: what is the capital of France", keyworded.deps);
+    expect(routed.decision.action).toBe("continue");
+    expect(routed.quick).toEqual({ via: "keyword", outcome: "routed", reason: "answerer failed: answerer exploded" });
+  });
+
+  test("the classifier is shown the logs the router read, not only the context", async () => {
+    mkdirSync(join(home, "logs"), { recursive: true });
+    writeFileSync(
+      pathsFor(home).decisionLog,
+      `${JSON.stringify({
+        ts: "2026-08-15T11:00:00.000Z",
+        utterance: "uh fix the uh subtitles",
+        context_digest: "1 candidates",
+        decision: { action: "continue", session_id: "s1", request: "Fix the subtitles", ack: "Sent." },
+        latency_ms: 900,
+        model: "claude-opus-5",
+        target_session_id: "s1",
+        executed: true,
+        reachback: false,
+        peeked: false,
+        fallback: false,
+      })}\n`,
+      "utf8",
+    );
+    let state = null as JevState | null;
+    const { deps } = harness({
+      modelCall: unusedRouter,
+      quick: {
+        askJev: async (seen) => {
+          state = seen;
+          return passing;
+        },
+        answerCall: answering("Paris."),
+      },
+    });
+    await route("what is the capital of France", deps);
+    expect(state?.candidates[0]?.recent_requests).toEqual(["Fix the subtitles"]);
   });
 });

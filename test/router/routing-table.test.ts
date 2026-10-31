@@ -147,6 +147,30 @@ function assertRow(testCase: RoutingCase, outcome: RunOutcome, live: boolean): v
     expect(effective).toBe(testCase.expect.request_kind);
   }
 
+  // A direct answer reached nothing: no message, no birth, no dispatch, no target.
+  if (testCase.expect.action === "answer") {
+    expect(outcome.messages).toEqual([]);
+    expect(outcome.created).toEqual([]);
+    expect(result.executed).toBe(false);
+    expect(result.target_session_id).toBeNull();
+  }
+
+  if (testCase.expect.spoken !== undefined) expect(result.spoken).toBe(testCase.expect.spoken);
+
+  if (testCase.expect.quick !== undefined) {
+    if (testCase.expect.quick === null) expect(result.quick).toBeUndefined();
+    else expect(result.quick).toMatchObject(testCase.expect.quick);
+    // Outcome and reason travel together, so a row naming neither still pins that the quick
+    // path was not abandoned.
+    if (testCase.expect.quick !== null && testCase.expect.quick.outcome === undefined) {
+      expect(result.quick?.outcome).toBeUndefined();
+    }
+  }
+  if (testCase.expect.jevAsked !== undefined) expect(outcome.jevCalls > 0).toBe(testCase.expect.jevAsked);
+  if (testCase.expect.answererAsked !== undefined) {
+    expect(outcome.answerCalls > 0).toBe(testCase.expect.answererAsked);
+  }
+
   if (!live && testCase.mockExpect !== undefined) {
     if (testCase.mockExpect.peeked !== undefined) {
       expect(result.peeked).toBe(testCase.mockExpect.peeked);
@@ -168,6 +192,8 @@ describe.if(!LIVE)("routing table (mocked model — orchestration)", () => {
     for (const testCase of ROUTING_TABLE) {
       const specified =
         testCase.expect.action === "clarify" ||
+        // A direct answer dispatches nowhere; what it must state is what was said.
+        (testCase.expect.action === "answer" && testCase.expect.spoken !== undefined) ||
         // An undo dispatches nowhere; what it must state is which exchange it undoes.
         (testCase.expect.action === "undo" && testCase.expect.corrects !== undefined) ||
         testCase.expect.session_id !== undefined ||

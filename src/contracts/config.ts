@@ -46,6 +46,13 @@ export const BobConfigSchema = z.strictObject({
    */
   quick_answer_model: z.string().min(1),
   /**
+   * Spoken ahead of a quick answer, chosen by the language of the answer. It tells the person
+   * at once that no session was started — the one thing that separates a direct answer from a
+   * session's reply. Configurable like every other spoken sentence.
+   */
+  quick_answer_prefix_hu: z.string().min(1),
+  quick_answer_prefix_en: z.string().min(1),
+  /**
    * The model every spawned session runs on, stated on the launch rather than inherited.
    * Without `--model` Claude Code falls back to `~/.claude/settings.json`, so the owner
    * changing their own terminal default silently changes the voice bridge too — observed
@@ -146,6 +153,8 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   omnigent_url: "http://127.0.0.1:6767",
   router_model: "claude-opus-5",
   quick_answer_model: "claude-sonnet-5-5",
+  quick_answer_prefix_hu: "Gyors válasz:",
+  quick_answer_prefix_en: "Quick answer:",
   session_model: "claude-opus-5",
   session_effort: "high",
   session_models: ["claude-opus-5", "claude-fable-5", "claude-sonnet-5"],
