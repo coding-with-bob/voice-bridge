@@ -8,7 +8,7 @@
  * invocation from the two event logs: bounded by construction, nothing to drift, and a
  * crash costs nothing.
  */
-import type { DecisionLogEntry } from "../contracts/decision.ts";
+import type { DecisionLogEntry, LoggedDecision } from "../contracts/decision.ts";
 import type { SpokenLogEntry } from "../contracts/spoken-log.ts";
 
 export interface Exchange {
@@ -22,9 +22,13 @@ export interface Exchange {
   ts: string;
   minutes_ago: number;
   utterance: string;
-  action: "continue" | "new" | "clarify" | "lookup_ledger" | "undo";
+  action: LoggedDecision["action"];
+  /** Always null for `answer`: a quick answer is context for a follow-up, never an address. */
   target_session_id: string | null;
-  /** What came back: the target's first spoken line after the dispatch, or the clarify question. */
+  /**
+   * What came back: the target's first spoken line after the dispatch, the clarify question,
+   * or the quick answer exactly as it was spoken.
+   */
   reply: string | null;
 }
 
@@ -50,13 +54,15 @@ export function buildExchanges(input: {
       const reply =
         decision.action === "clarify"
           ? decision.question
-          : entry.target_session_id === null
+          : decision.action === "answer"
+            ? decision.spoken
+            : entry.target_session_id === null
             ? null
-            : (input.spoken.find(
-                (line) =>
-                  line.session_id === entry.target_session_id &&
-                  Date.parse(line.ts) >= dispatchedAt,
-              )?.text ?? null);
+              : (input.spoken.find(
+                  (line) =>
+                    line.session_id === entry.target_session_id &&
+                    Date.parse(line.ts) >= dispatchedAt,
+                )?.text ?? null);
 
       return {
         id: `x${index + 1}`,

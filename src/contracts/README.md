@@ -1,4 +1,4 @@
-# Interface contracts (C1–C7)
+# Interface contracts (C1–C8)
 
 The seams between the pieces of the voice bridge, pinned before the pieces are built so
 each increment can be tested against the contract rather than against another piece's internals.
@@ -18,6 +18,7 @@ never a silent drift.
 | C5 | router decision JSON + decision log | [`decision.ts`](./decision.ts) |
 | C6 | speak-on-finish convention | prose, below · canonical text in `~/bob/CLAUDE.md` |
 | C7 | playback queue metadata, interruption record, pause protocol | [`playback.ts`](./playback.ts) |
+| C8 | quick answer: frozen Jev gate, `answer` decision, `quick` log field | [`quick-answer.ts`](./quick-answer.ts) |
 
 ---
 
@@ -212,3 +213,29 @@ Three parts:
   failure); `bob resume` deletes it explicitly (the PTT cancel path); the deadline
   (`PAUSE_DEADLINE_MS`, 180 s) is the safety net, and expiry is loud — the next acquirer that
   finds an expired marker deletes it and warns on stderr.
+
+## C8 — quick answer: frozen Jev gate, `answer` decision, `quick` log field
+
+Types, schemas and constants in [`quick-answer.ts`](./quick-answer.ts); added 2026-10-31. A
+general-knowledge question that belongs to no session is answered directly instead of through a
+session birth. Three parts:
+
+- **The gate is a measured artifact.** Classifier (`jev-1.13.0` at TypeSafe System One), the shared
+  question prefix, the eight `noul` question texts and their key order, the thresholds (positive
+  0.6, social 0.8, veto 0.5) and the 1.5 s timeout are frozen constants: every threshold was read
+  off scores those exact texts produced on a replay of the real decision log. A change to any of
+  them is a deliberate commit that re-runs the replay fixture; the contract test pins a fingerprint
+  of the texts so that an edit cannot slip through. Precision-first by construction: anything that
+  is not a clear pass, every error included, is the normal router path.
+- **`answer` is a log decision, not a router decision.** `RouterDecisionSchema` does not gain it —
+  the router model addresses sessions and may never emit `answer`; one that does has produced an
+  invalid decision. The log entry's `decision` accepts `RouterDecision | AnswerDecision`
+  (`LoggedDecisionSchema`). An answer entry is sessionless: `executed: false`,
+  `target_session_id: null`, so it can never become the dispatch half of C2's recency derivation.
+  The exchanges view shows it with the spoken line as its reply and no id — context for a
+  follow-up, never an address.
+- **`quick` records what the quick path saw**, on every entry where it ran: `via: "keyword"` (the
+  person said the phrase; no classifier was asked) or `via: "jev"` with `model`, `latency_ms` and,
+  when the classifier answered, the eight `scores`. On an `answer` entry it says how the utterance
+  got there; on a routed entry it carries `outcome: "routed"` and a `reason` — the quick path was
+  tried and abandoned. Absent when the code gate skipped the quick path.

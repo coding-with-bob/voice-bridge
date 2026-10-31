@@ -363,11 +363,11 @@ failure — and says so on stderr, because a session that reads a failure runs t
 
 ---
 
-## The contracts (C1–C7)
+## The contracts (C1–C8)
 
 The seams, pinned before the pieces were built. Full text in
-[`src/contracts/README.md`](src/contracts/README.md); C2, C3, C5 and C7 are zod schemas in that
-directory. **Changing one is a deliberate commit touching the contract and every consumer.**
+[`src/contracts/README.md`](src/contracts/README.md); C2, C3, C5, C7 and C8 are zod schemas in
+that directory. **Changing one is a deliberate commit touching the contract and every consumer.**
 
 | | Subject | The part that matters |
 |---|---|---|
@@ -378,6 +378,7 @@ directory. **Changing one is a deliberate commit touching the contract and every
 | **C5** | router decision | A discriminated union, so a structurally valid but *unexecutable* decision is impossible. Executability (does the session exist, is the path a directory?) is checked separately, before any side effect. |
 | **C6** | speak-on-finish | One canonical text in `~/bob/CLAUDE.md`, injected verbatim into every spawned session. A delimited block rides **every** routed message: it carries the session id, and — since only the router writes it — marks the request as *spoken*, which is what tells the session to answer out loud. The convention marks it transport metadata, never content. |
 | **C7** | playback queue | The interruption record stores only the *unheard* side; the heard side is C2's job, and the two must not disagree. The sentence playing when a barge-in lands counts as unheard — better repeated than dropped. |
+| **C8** | quick answer | The Jev gate is a measured artifact: question texts, thresholds and timeout are frozen, and changing one re-runs the replay. `answer` lives in the decision log, never in the router model's vocabulary, and an answer entry is sessionless — it can never count as a dispatch. Contract only so far; the router does not take the quick path yet. |
 
 **The router addresses; it never interprets the domain.** It answers two questions — does a
 pooled session already hold this context, and if not, where should a new one be born — and

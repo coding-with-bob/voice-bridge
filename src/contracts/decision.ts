@@ -13,6 +13,7 @@
  */
 import { z } from "zod";
 import { InterruptionDigestSchema } from "./playback.ts";
+import { AnswerDecisionSchema, QuickLogSchema } from "./quick-answer.ts";
 
 /** Tier-3 peek trigger: the model is torn between these sessions. */
 export const CandidateSchema = z.object({
@@ -154,6 +155,17 @@ export type LookupLedgerDecision = z.infer<typeof LookupLedgerDecisionSchema>;
 export type UndoDecision = z.infer<typeof UndoDecisionSchema>;
 
 /**
+ * What the log records as acted on: the router's own vocabulary, plus the quick path's direct
+ * answer (C8). Deliberately a separate union rather than a sixth member of
+ * `RouterDecisionSchema` — the model never gets to say `answer`, but the log has to be able to.
+ */
+export const LoggedDecisionSchema = z.discriminatedUnion("action", [
+  ...RouterDecisionSchema.options,
+  AnswerDecisionSchema,
+]);
+export type LoggedDecision = z.infer<typeof LoggedDecisionSchema>;
+
+/**
  * Candidates are a request to look closer before committing to an address. An action that
  * addresses nothing — an undo — has nothing to be torn between, so it carries none.
  */
@@ -257,112 +269,150 @@ export type PermissionGuard = z.infer<typeof PermissionGuardSchema>;
  * One line per invocation in `~/bob/logs/route-decisions.jsonl`.
  * The `executed: true` entries double as the dispatch half of C2's recency derivation.
  */
-export const DecisionLogEntrySchema = z.object({
-  ts: z.iso.datetime(),
-  /** The utterance as it arrived, before cleaning. */
-  utterance: z.string(),
-  /** Human-readable one-liner of the context the model saw — for later forensics. */
-  context_digest: z.string(),
-  /** The decision that was acted on (post-fallback), or null if nothing parseable came back. */
-  decision: RouterDecisionSchema.nullable(),
-  /**
-   * What the model actually answered, when something rewrote it before the dispatch — the
-   * permission guard, the saturation ladder, or a failed delivery falling back.
-   *
-   * Present only on the entries where the two differ, so a grep for this field finds exactly
-   * the interventions. It is not tidiness: `decision` alone cannot answer "why did this
-   * park rather than divert", because a park's entry says `clarify` and has lost the
-   * `request_kind` the branch turned on. That question was asked of a live log on
-   * 2026-08-31 and could only be answered by re-querying the pool for a workspace.
-   */
-  decision_as_routed: RouterDecisionSchema.optional(),
-  latency_ms: z.number().nonnegative(),
-  model: z.string(),
-  /**
-   * The session the utterance was actually delivered to: the existing one for `continue`,
-   * the freshly created one for `new`, null when nothing was dispatched. C2 derives "most
-   * recent interaction" from these entries, and for a `new` decision the target only exists
-   * after createSession returns — so it has to be recorded here rather than read off `decision`.
-   */
-  target_session_id: z.string().nullable(),
-  /** Whether the action was actually carried out (a dispatch happened). */
-  executed: z.boolean(),
-  /**
-   * The `pending_id` the server minted for this dispatch, when it gave one. A correction
-   * reads it back to ask the only question that decides whether interrupting is safe: has
-   * this message started, or is it still queued behind work that has nothing to do with it?
-   */
-  pending_id: z.string().nullable().optional(),
-  /**
-   * How the request reached the session: posted as a message, or given as the answer to an
-   * AskUserQuestion dialog the session was parked on. Recorded so a misread spoken answer —
-   * the trigger for revisiting that path — can be found. Absent when nothing was dispatched.
-   */
-  delivery: z.enum(["message", "answer"]).optional(),
-  /**
-   * The target's pool status the moment this was dispatched ("idle", "running", …, or
-   * "new" for a session this decision created). Recorded because it cannot be inferred
-   * later: a queued message drains into a *foreign* turn at its first tool boundary
-   * (measured 2026-08-17 — 3s in, turn still running), so "drained + busy" proves nothing
-   * about whose turn is running. Whether an interrupt is safe is decided by this fact.
-   */
-  target_status_at_dispatch: z.string().optional(),
-  /** This decision undid the previous dispatch first; the repair's outcome is recorded with it. */
-  correction: z
-    .object({
-      /** The dispatch that was undone. */
-      of_session_id: z.string().nullable(),
-      /** Its decision-log timestamp — the durable identity behind the per-invocation exchange id. */
-      of_ts: z.string().optional(),
-      /** What the repair could actually do — the C5 record of a misroute. */
-      outcome: z.enum([
-        "deleted",
-        "interrupted",
-        "queued-not-withdrawable",
-        "foreign-turn",
-        "left-asleep",
-        "cannot-verify",
-        "already-finished",
-        "nothing-to-undo",
-      ]),
-    })
-    .optional(),
-  /**
-   * The barge-in the router saw when it decided (C7). Recorded whenever a fresh record was
-   * in the context — including when the model routed elsewhere anyway, because "the bias
-   * was there and it went somewhere else" is exactly what a later audit needs to see.
-   */
-  interruption: InterruptionDigestSchema.optional(),
-  /**
-   * The context-fill reading that influenced this decision, when one did. Absent on every
-   * ordinary dispatch: a session with room changes nothing and records nothing.
-   */
-  saturation: SaturationSchema.optional(),
-  /**
-   * The permission guard's intervention, when one happened. Absent on every ordinary
-   * dispatch: a bypass-born target changes nothing and records nothing.
-   */
-  permission_guard: PermissionGuardSchema.optional(),
-  /**
-   * The timestamp of the parked request this decision answered — the park's own log entry.
-   * Written when the model set `resolves_park` and a park was actually standing; the
-   * derivation reads it back to stop offering that park, which is why it is an address
-   * rather than a bare boolean.
-   */
-  resolves_park: z.string().min(1).optional(),
-  /** Marker only: no image bytes. `origin_ts` survives a chain of clarifying questions. */
-  visual: z.object({ change_count: z.number().int().positive(), origin_ts: z.iso.datetime() }).optional(),
-  /** The original visual clarification this dispatched answer consumed. */
-  resolves_visual: z.iso.datetime().optional(),
-  /** `continue` to a session inactive beyond the candidate window. */
-  reachback: z.boolean(),
-  /** Why that session: the model's own reason, or the ledger query that surfaced it. */
-  reachback_reason: z.string().optional(),
-  /** A tier-3 transcript peek round happened. */
-  peeked: z.boolean(),
-  /** The deterministic fallback fired (schema, timeout, error or executability failure). */
-  fallback: z.boolean(),
-  /** Why the fallback fired — present only when `fallback` is true. */
-  fallback_reason: z.string().optional(),
-});
+export const DecisionLogEntrySchema = z
+  .object({
+    ts: z.iso.datetime(),
+    /** The utterance as it arrived, before cleaning. */
+    utterance: z.string(),
+    /** Human-readable one-liner of the context the model saw — for later forensics. */
+    context_digest: z.string(),
+    /**
+     * The decision that was acted on (post-fallback), or null if nothing parseable came back.
+     * An `answer` here was written by the quick path; the router model was never asked.
+     */
+    decision: LoggedDecisionSchema.nullable(),
+    /**
+     * What the model actually answered, when something rewrote it before the dispatch — the
+     * permission guard, the saturation ladder, or a failed delivery falling back.
+     *
+     * Present only on the entries where the two differ, so a grep for this field finds exactly
+     * the interventions. It is not tidiness: `decision` alone cannot answer "why did this
+     * park rather than divert", because a park's entry says `clarify` and has lost the
+     * `request_kind` the branch turned on. That question was asked of a live log on
+     * 2026-08-31 and could only be answered by re-querying the pool for a workspace.
+     */
+    decision_as_routed: RouterDecisionSchema.optional(),
+    latency_ms: z.number().nonnegative(),
+    model: z.string(),
+    /**
+     * The session the utterance was actually delivered to: the existing one for `continue`,
+     * the freshly created one for `new`, null when nothing was dispatched. C2 derives "most
+     * recent interaction" from these entries, and for a `new` decision the target only exists
+     * after createSession returns — so it has to be recorded here rather than read off `decision`.
+     */
+    target_session_id: z.string().nullable(),
+    /** Whether the action was actually carried out (a dispatch happened). */
+    executed: z.boolean(),
+    /**
+     * The `pending_id` the server minted for this dispatch, when it gave one. A correction
+     * reads it back to ask the only question that decides whether interrupting is safe: has
+     * this message started, or is it still queued behind work that has nothing to do with it?
+     */
+    pending_id: z.string().nullable().optional(),
+    /**
+     * How the request reached the session: posted as a message, or given as the answer to an
+     * AskUserQuestion dialog the session was parked on. Recorded so a misread spoken answer —
+     * the trigger for revisiting that path — can be found. Absent when nothing was dispatched.
+     */
+    delivery: z.enum(["message", "answer"]).optional(),
+    /**
+     * The target's pool status the moment this was dispatched ("idle", "running", …, or
+     * "new" for a session this decision created). Recorded because it cannot be inferred
+     * later: a queued message drains into a *foreign* turn at its first tool boundary
+     * (measured 2026-08-17 — 3s in, turn still running), so "drained + busy" proves nothing
+     * about whose turn is running. Whether an interrupt is safe is decided by this fact.
+     */
+    target_status_at_dispatch: z.string().optional(),
+    /** This decision undid the previous dispatch first; the repair's outcome is recorded with it. */
+    correction: z
+      .object({
+        /** The dispatch that was undone. */
+        of_session_id: z.string().nullable(),
+        /** Its decision-log timestamp — the durable identity behind the per-invocation exchange id. */
+        of_ts: z.string().optional(),
+        /** What the repair could actually do — the C5 record of a misroute. */
+        outcome: z.enum([
+          "deleted",
+          "interrupted",
+          "queued-not-withdrawable",
+          "foreign-turn",
+          "left-asleep",
+          "cannot-verify",
+          "already-finished",
+          "nothing-to-undo",
+        ]),
+      })
+      .optional(),
+    /**
+     * The barge-in the router saw when it decided (C7). Recorded whenever a fresh record was
+     * in the context — including when the model routed elsewhere anyway, because "the bias
+     * was there and it went somewhere else" is exactly what a later audit needs to see.
+     */
+    interruption: InterruptionDigestSchema.optional(),
+    /**
+     * The context-fill reading that influenced this decision, when one did. Absent on every
+     * ordinary dispatch: a session with room changes nothing and records nothing.
+     */
+    saturation: SaturationSchema.optional(),
+    /**
+     * The permission guard's intervention, when one happened. Absent on every ordinary
+     * dispatch: a bypass-born target changes nothing and records nothing.
+     */
+    permission_guard: PermissionGuardSchema.optional(),
+    /**
+     * The timestamp of the parked request this decision answered — the park's own log entry.
+     * Written when the model set `resolves_park` and a park was actually standing; the
+     * derivation reads it back to stop offering that park, which is why it is an address
+     * rather than a bare boolean.
+     */
+    resolves_park: z.string().min(1).optional(),
+    /** Marker only: no image bytes. `origin_ts` survives a chain of clarifying questions. */
+    visual: z.object({ change_count: z.number().int().positive(), origin_ts: z.iso.datetime() }).optional(),
+    /** The original visual clarification this dispatched answer consumed. */
+    resolves_visual: z.iso.datetime().optional(),
+    /** `continue` to a session inactive beyond the candidate window. */
+    reachback: z.boolean(),
+    /** Why that session: the model's own reason, or the ledger query that surfaced it. */
+    reachback_reason: z.string().optional(),
+    /** A tier-3 transcript peek round happened. */
+    peeked: z.boolean(),
+    /** The deterministic fallback fired (schema, timeout, error or executability failure). */
+    fallback: z.boolean(),
+    /** Why the fallback fired — present only when `fallback` is true. */
+    fallback_reason: z.string().optional(),
+    /**
+     * What the quick path saw (C8), whenever it was tried: on an `answer` entry, how the
+     * utterance got there; on a routed entry, that it was tried and abandoned, and why. Absent
+     * when the quick path never ran — the code gate skipped it.
+     */
+    quick: QuickLogSchema.optional(),
+  })
+  .superRefine((entry, ctx) => {
+    // A direct answer reached no session. Recorded as executed, it would become the dispatch
+    // half of C2's recency derivation and point "most recent" at nothing.
+    const answered = entry.decision?.action === "answer";
+    if (answered && (entry.executed || entry.target_session_id !== null)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["decision"],
+        message: "an answer is sessionless: executed false, target_session_id null",
+      });
+    }
+    // The quick record has to agree with the decision: an answer came through the quick path
+    // and was not abandoned; anything else that carries a record is where it was abandoned.
+    if (answered && (entry.quick === undefined || entry.quick.outcome !== undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["quick"],
+        message: "an answer entry records the quick path it came through, not an abandoned one",
+      });
+    }
+    if (!answered && entry.quick !== undefined && entry.quick.outcome !== "routed") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["quick"],
+        message: "a quick record on a routed entry must say the quick path was abandoned",
+      });
+    }
+  });
 export type DecisionLogEntry = z.infer<typeof DecisionLogEntrySchema>;

@@ -77,6 +77,31 @@ describe("buildExchanges — the dialogue, reassembled at read time", () => {
     expect(exchanges[0]).toMatchObject({ action: "clarify", reply: "Melyikre gondolsz?" });
   });
 
+  /**
+   * A quick answer is part of the dialogue the person heard, so a follow-up to it must be
+   * visible as context. It is not a session: no target, so it gets no id and nothing can
+   * continue or correct it.
+   */
+  test("a quick answer's reply is the line that was spoken, and it has no target", () => {
+    const exchanges = buildExchanges({
+      decisions: [
+        decision({
+          decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+          target_session_id: null,
+          executed: false,
+          quick: { via: "keyword" },
+        }),
+      ],
+      spoken: [spoke("s1", "an unrelated session line", 5)],
+      now: NOW,
+    });
+    expect(exchanges[0]).toMatchObject({
+      action: "answer",
+      target_session_id: null,
+      reply: "Quick answer: Paris.",
+    });
+  });
+
   test("another session's speech is never mistaken for the reply", () => {
     const exchanges = buildExchanges({
       decisions: [decision({ ts: minutesAgo(10) })],
