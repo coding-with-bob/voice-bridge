@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { BobPaths } from "../config/load.ts";
 import { parseGcLogLine, type GcLogEntry } from "../contracts/gc-log.ts";
 import type { DecisionLogEntry } from "../contracts/decision.ts";
+import type { QuickLog } from "../contracts/quick-answer.ts";
 import { readDecisionEntries } from "./decision-log.ts";
 import { readSpokenEntries } from "./ledger.ts";
 
@@ -135,17 +136,34 @@ function describeDecision(entry: DecisionLogEntry): string {
           ...(entry.saturation === undefined ? [] : [`saturation: ${entry.saturation.outcome}`]),
         ].join(", ");
 
+  // A direct answer reached nothing, so what was said is its outcome — shown where a
+  // routed entry shows its target. "Not executed" is its definition, not a flag worth raising.
+  const answered = entry.decision?.action === "answer";
+  // Answers come in paragraphs; collapsed, so the timeline keeps one line per event.
+  const reply =
+    entry.decision?.action === "answer" ? ` → "${entry.decision.spoken.replace(/\s+/g, " ").trim()}"` : "";
+
   const flags = [
     rewrite,
+    entry.quick === undefined ? null : describeQuick(entry.quick),
     entry.resolves_park === undefined ? null : "answers the park",
     entry.fallback ? `fallback: ${entry.fallback_reason ?? "unspecified"}` : null,
     entry.peeked ? "peeked" : null,
     entry.reachback ? `reachback${entry.reachback_reason === undefined ? "" : `: ${entry.reachback_reason}`}` : null,
-    entry.executed ? null : "not executed",
+    entry.executed || answered ? null : "not executed",
   ].filter((flag): flag is string => flag !== null);
 
   return (
-    `${action}${target === "" ? "" : ` ${target}`} · "${entry.utterance}" · ${entry.latency_ms}ms` +
+    `${action}${target === "" ? "" : ` ${target}`} · "${entry.utterance}"${reply} · ${entry.latency_ms}ms` +
     (flags.length === 0 ? "" : ` [${flags.join("; ")}]`)
   );
+}
+
+/**
+ * How the quick path ran: on an answer, what brought it there; on a routed entry, that it was
+ * tried and given up on, and why — the line a threshold argument later starts from.
+ */
+function describeQuick(quick: QuickLog): string {
+  const how = quick.via === "jev" ? `jev ${quick.latency_ms}ms` : "keyword";
+  return quick.outcome === "routed" ? `quick (${how}): routed, ${quick.reason ?? "no reason"}` : `quick: ${how}`;
 }

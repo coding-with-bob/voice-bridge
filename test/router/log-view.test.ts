@@ -226,6 +226,69 @@ describe("renderLogEvent", () => {
     expect(line).toContain("not executed");
   });
 
+  /** A direct answer reached no session: what was said is its whole outcome. */
+  test("an answer shows the spoken answer as its reply, no target, and how the quick path got there", () => {
+    const line = render({
+      kind: "decision",
+      ts: decision().ts,
+      entry: decision({
+        utterance: "what is the capital of France",
+        decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+        model: "claude-sonnet-5-5",
+        latency_ms: 2100,
+        target_session_id: null,
+        executed: false,
+        quick: { via: "jev", model: "jev-1.13.0", latency_ms: 190 },
+      }),
+    });
+    expect(line).toContain('answer · "what is the capital of France" → "Quick answer: Paris." · 2100ms');
+    expect(line).toContain("[quick: jev 190ms]");
+    // Sessionless by definition: saying so on every answer would be noise.
+    expect(line).not.toContain("not executed");
+  });
+
+  /** Answers arrive in paragraphs; the timeline is one line per event. */
+  test("a multi-paragraph answer stays on one line", () => {
+    const line = render({
+      kind: "decision",
+      ts: decision().ts,
+      entry: decision({
+        decision: { action: "answer", answer: "One.\n\nTwo.", spoken: "Quick answer: One.\n\nTwo." },
+        target_session_id: null,
+        executed: false,
+        quick: { via: "keyword" },
+      }),
+    });
+    expect(line).not.toContain("\n");
+    expect(line).toContain('→ "Quick answer: One. Two."');
+  });
+
+  test("a keyword answer says the keyword forced it", () => {
+    const line = render({
+      kind: "decision",
+      ts: decision().ts,
+      entry: decision({
+        decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+        target_session_id: null,
+        executed: false,
+        quick: { via: "keyword" },
+      }),
+    });
+    expect(line).toContain("[quick: keyword]");
+  });
+
+  test("a routed entry the quick path gave up on says why", () => {
+    const line = render({
+      kind: "decision",
+      ts: decision().ts,
+      entry: decision({
+        quick: { via: "jev", model: "jev-1.13.0", latency_ms: 210, outcome: "routed", reason: "gate closed" },
+      }),
+    });
+    expect(line).toContain("continue s1");
+    expect(line).toContain("quick (jev 210ms): routed, gate closed");
+  });
+
   /**
    * The logs store UTC (right for machines and for merging), but `bob log` is a person
    * reading their own day — a 09:19 question rendered as "07:19" sent the first real
