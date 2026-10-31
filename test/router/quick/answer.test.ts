@@ -21,6 +21,7 @@ describe("the answerer's prompt", () => {
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("few spoken sentences");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("no markdown");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("no lists");
+    expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("five sentences at most");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("no preamble");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("reply with exactly ROUTE and nothing else");
     for (const need of ["a file", "a session", "the screen", "a tool", "own data or settings", "cannot know"]) {
