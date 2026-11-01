@@ -512,8 +512,8 @@ function abandoned(record: QuickLog, reason: string): QuickLog {
  * The entry is the C8 answer shape — sessionless, never executed, so it can never count as a
  * dispatch in the recency derivation. `model` and `latency_ms` are the answerer's, the
  * call that produced what was said; the classifier's own are in `quick`. A standing park
- * or barge-in is untouched: the keyword answered a question, and the request in flight is
- * still waiting for the next utterance.
+ * (reached only by the keyword) or barge-in is untouched: the quick path answered a question,
+ * and the request in flight is still waiting for the next utterance.
  */
 async function answerDirectly(
   utterance: string,

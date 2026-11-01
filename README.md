@@ -550,11 +550,13 @@ later correction treats it as what it is — part of a turn that was already run
 cost a decision, a session birth and a session answer — about 20 s to first audio. The quick path
 (C8) answers such orphan questions before the router model is asked, in three stages:
 
-1. **Code gate.** A parked request, a pending visual, a clipboard capture or a fresh barge-in
-   means the utterance is about something in flight: skipped. A leading *gyors válasz* /
-   *gyorsválasz* / *quick answer* (with `:`, `,` or `.` after it, or none) forces the quick path
-   past the classifier and wins over a park or a barge-in — though not over a visual, since the
-   answerer sees words only.
+1. **Code gate.** A parked request, a pending visual or a clipboard capture means the utterance
+   is about something in flight: skipped. A fresh barge-in is not a skip — a short tap means
+   "stop talking", and the next sentence is as often unrelated as about the answer cut off — so
+   the classifier decides, with the interrupted session on its candidate list. A leading
+   *gyors válasz* / *gyorsválasz* / *quick answer* (with `:`, `,` or `.` after it, or none)
+   forces the quick path past the classifier and wins over a park — though not over a visual,
+   since the answerer sees words only.
 2. **Jev gate.** One call to TypeSafe System One with the router's own context and eight frozen
    questions, 1.5 s budget, no retry; it opens only on a clear pass. The key is
    `TYPESAFE_API_KEY` from the environment or `~/.config/bob/typesafe.env`, because PTT starts

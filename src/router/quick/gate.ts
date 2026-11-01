@@ -28,7 +28,7 @@ import {
 import type { JevCandidate, JevExchange, JevProject, JevResult, JevState } from "./jev.ts";
 import { quickKeyword } from "./keyword.ts";
 
-export type CodeGateSkip = "parked" | "pending-visual" | "visual-capture" | "interruption";
+export type CodeGateSkip = "parked" | "pending-visual" | "visual-capture";
 
 export type CodeGateResult =
   | { path: "skip"; reason: CodeGateSkip }
@@ -41,11 +41,16 @@ export type CodeGateResult =
  *
  * Skipped outright when the utterance is about something already in flight — a parked
  * request waiting on its answer, a visual request waiting on a clarification or a capture
- * arriving with this very utterance, a fresh barge-in. None of those is an orphan question
- * whatever its words, and each is something the router already knows how to resolve.
+ * arriving with this very utterance. None of those is an orphan question whatever its words,
+ * and each is something the router already knows how to resolve.
  *
- * The spoken keyword outranks the parked request and the barge-in: it is the owner's explicit
- * instruction about this utterance, and a park keeps standing for the next one either way.
+ * A fresh barge-in is deliberately not a skip. A short push-to-talk tap means "stop talking",
+ * and what follows is as often a retry or an unrelated question as a reaction to the answer
+ * cut off. Jev decides: its `continues_listed` and `depends_on_prior` vetoes catch the
+ * reaction, and the interrupted session is on the candidate list it is shown.
+ *
+ * The spoken keyword outranks the parked request: it is the owner's explicit instruction
+ * about this utterance, and a park keeps standing for the next one either way.
  * It does not outrank a visual take, because the answerer is shown words only — a question
  * about an image would be answered without the image. Without the keyword, the order of the
  * skip reasons is unchanged.
@@ -53,8 +58,8 @@ export type CodeGateResult =
  * `visualCapture` is an input rather than read off the context because the context cannot
  * hold it: a new capture supersedes the older pending visual, and the router clears
  * `pending_visual` for exactly that case — so a capture is visible only to the caller.
- * The parked request and the barge-in are already filtered for freshness by the context
- * build; anything it offers is live.
+ * The parked request is already filtered for freshness by the context build; anything it
+ * offers is live.
  */
 export function codeGate(input: {
   context: RoutingContext;
@@ -76,7 +81,6 @@ export function codeGate(input: {
 
   if (context.parked !== null) return { path: "skip", reason: "parked" };
   if (visual !== null) return { path: "skip", reason: visual };
-  if (context.interruption !== null) return { path: "skip", reason: "interruption" };
   return { path: "jev" };
 }
 

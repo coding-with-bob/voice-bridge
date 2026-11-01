@@ -455,14 +455,13 @@ describe("codeGate — the deterministic stage before any call", () => {
 
   /**
    * Each of these says the utterance is about something already in flight: the answer to a
-   * question a parked request is waiting on, the follow-up to a screenshot, a reaction to the
-   * answer just cut off. None of them is an orphan question, whatever its words.
+   * question a parked request is waiting on, the follow-up to a screenshot. None of them is an
+   * orphan question, whatever its words.
    */
   const skips: Array<[string, Partial<RoutingContext>, boolean, CodeGateSkip]> = [
     ["a parked request is waiting on an answer", { parked: PARKED }, false, "parked"],
     ["a visual request is waiting on a clarification", { pending_visual: VISUAL }, false, "pending-visual"],
     ["the utterance arrives with a clipboard capture", {}, true, "visual-capture"],
-    ["a fresh barge-in is biasing this utterance", { interruption: CUT }, false, "interruption"],
   ];
   for (const [name, overrides, visualCapture, reason] of skips) {
     test(`skipped: ${name}`, () => {
@@ -473,6 +472,18 @@ describe("codeGate — the deterministic stage before any call", () => {
     });
   }
 
+  /**
+   * A barge-in is not a skip. A short push-to-talk tap means "stop talking", and what follows
+   * is as often a retry or an unrelated question as a reaction to the answer cut off — the
+   * first live utterances showed both. Jev's `continues_listed` and `depends_on_prior` vetoes
+   * already catch the reaction, with the interrupted session on its candidate list.
+   */
+  test("a fresh barge-in goes to the classifier, which decides", () => {
+    expect(
+      codeGate({ context: context({ interruption: CUT }), utterance: "capital of France", visualCapture: false }),
+    ).toEqual({ path: "jev" });
+  });
+
   test("an absent pending_visual is no visual, the same as null", () => {
     const { pending_visual: _dropped, ...rest } = context();
     expect(codeGate({ context: rest, utterance: "capital of France", visualCapture: false }).path).toBe("jev");
@@ -480,8 +491,8 @@ describe("codeGate — the deterministic stage before any call", () => {
 
   /**
    * The spoken keyword is the owner's explicit instruction about this utterance, so it wins
-   * over a parked request and a fresh barge-in: the person chose to ask a question now, and
-   * the park keeps standing for the next utterance either way.
+   * over a parked request: the person chose to ask a question now, and the park keeps standing
+   * for the next utterance either way. A barge-in alongside changes nothing.
    */
   const keywordWins: Array<[string, Partial<RoutingContext>]> = [
     ["a parked request", { parked: PARKED }],

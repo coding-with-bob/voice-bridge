@@ -1034,15 +1034,11 @@ describe("the quick path — answered directly, before the router", () => {
   });
 
   test("a code-gate skip asks nothing and records nothing", async () => {
-    appendInterruption(home, {
-      ts: new Date(NOW.getTime() - 30_000).toISOString(),
-      session_id: "s1",
-      answer_id: null,
-      interrupted_text: "The subtitles are done, and",
-      unplayed_texts: [],
-    });
     let asked = 0;
     const { deps } = harness({
+      // A clipboard capture arriving with the utterance: the answerer would not see the image.
+      imageChangeCount: 42,
+      assertImageAvailable: () => {},
       quick: {
         askJev: async () => {
           asked += 1;
@@ -1055,6 +1051,55 @@ describe("the quick path — answered directly, before the router", () => {
     expect(asked).toBe(0);
     expect(result.quick).toBeUndefined();
     expect(logOf().at(-1)!.quick).toBeUndefined();
+  });
+
+  /**
+   * A short push-to-talk tap means "stop talking"; the next sentence is as often unrelated as
+   * about the answer cut off. So the classifier is asked, and its own vetoes decide.
+   */
+  test("a fresh barge-in does not skip: the classifier decides, and the answer keeps the cut", async () => {
+    appendInterruption(home, {
+      ts: new Date(NOW.getTime() - 30_000).toISOString(),
+      session_id: "s1",
+      answer_id: null,
+      interrupted_text: "The subtitles are done, and",
+      unplayed_texts: [],
+    });
+    let asked = 0;
+    const { deps, messages } = harness({
+      modelCall: unusedRouter,
+      quick: {
+        askJev: async () => {
+          asked += 1;
+          return passing;
+        },
+        answerCall: answering("Paris is the capital of France."),
+      },
+    });
+    const result = await route("what is the capital of France", deps);
+    expect(asked).toBe(1);
+    expect(result.decision.action).toBe("answer");
+    expect(messages).toEqual([]);
+    expect(logOf().at(-1)!.interruption?.interrupted_text).toBe("The subtitles are done, and");
+  });
+
+  test("a fresh barge-in with a reacting utterance: the vetoes close the gate and it routes", async () => {
+    appendInterruption(home, {
+      ts: new Date(NOW.getTime() - 30_000).toISOString(),
+      session_id: "s1",
+      answer_id: null,
+      interrupted_text: "The subtitles are done, and",
+      unplayed_texts: [],
+    });
+    const { deps, messages } = harness({
+      quick: {
+        askJev: async () => ({ ...passing, scores: { ...FACTUAL, depends_on_prior: 0.9 } }),
+        answerCall: answering("x"),
+      },
+    });
+    const result = await route("no wait, which subtitles?", deps);
+    expect(messages.map((message) => message.id)).toEqual(["s1"]);
+    expect(result.quick).toMatchObject({ via: "jev", outcome: "routed", reason: "gate closed" });
   });
 
   test("without quick deps the router runs exactly as before", async () => {
