@@ -16,8 +16,9 @@ const MODEL = "claude-sonnet-5-5";
 const replying = (raw: string, latencyMs = 900): ModelCall => async () => ({ raw, latencyMs });
 
 describe("the answerer's prompt", () => {
-  test("asks for a few spoken sentences in the question's language, with ROUTE as the one escape", () => {
-    expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("language of the question");
+  test("asks for a few spoken sentences in Hungarian whatever the question's language, with ROUTE as the one escape", () => {
+    expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("Answer in Hungarian whatever language the question is in");
+    expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("unless the question itself asks for another language");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("few spoken sentences");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("no markdown");
     expect(QUICK_ANSWER_SYSTEM_PROMPT).toContain("no lists");

@@ -30,7 +30,10 @@ export const QUICK_ANSWER_TIMEOUT_MS = 20_000;
  */
 export const QUICK_ANSWER_SYSTEM_PROMPT =
   "You answer one spoken question for a voice assistant; your reply is read aloud by a text-to-speech voice. " +
-  "Answer in the language of the question, in a few spoken sentences of plain prose: no markdown, no lists, " +
+  "Answer in Hungarian whatever language the question is in, unless the question itself asks for another " +
+  "language; the person dictates in English because transcription is better there, but listens in Hungarian. " +
+  "A word or term asked about in another language stays in that language inside the Hungarian sentence. " +
+  "Answer in a few spoken sentences of plain prose: no markdown, no lists, " +
   "no headings, no preamble, no closing offer. Start with the answer itself. When asked to list things, name " +
   "them in a sentence. Keep to five sentences at most, unless the question itself asks for a longer or " +
   "more detailed answer; then give what it asks for. " +
