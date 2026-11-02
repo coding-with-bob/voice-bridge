@@ -151,7 +151,10 @@ export const AnswerDecisionSchema = z.object({
   action: z.literal("answer"),
   /** What the answerer said, as it said it. */
   answer: z.string().min(1),
-  /** What was actually spoken: the answer behind its fixed spoken prefix. */
+  /**
+   * What was actually spoken: the answer itself, with nothing put in front of it. Entries
+   * logged before 2026-11-02 carry the retired "Gyors válasz:" / "Quick answer:" prefix here.
+   */
   spoken: z.string().min(1),
 });
 export type AnswerDecision = z.infer<typeof AnswerDecisionSchema>;

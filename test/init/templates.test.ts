@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { CONVENTION_TEMPLATE, CONFIG_TEMPLATE, CONFIG_TEMPLATE_KEYS } from "../../src/init/templates.ts";
 import { readConvention, CONVENTION_BUDGET_CHARS } from "../../src/router/convention.ts";
 import { loadConfig } from "../../src/config/load.ts";
-import { DEFAULT_CONFIG } from "../../src/contracts/config.ts";
+import { DEFAULT_CONFIG, RETIRED_CONFIG_KEYS } from "../../src/contracts/config.ts";
 
 let dir: string;
 
@@ -65,6 +65,10 @@ describe("CONFIG_TEMPLATE", () => {
     const everyKey = [...Object.keys(DEFAULT_CONFIG), "home_dir"].sort();
     const listed: string[] = [...CONFIG_TEMPLATE_KEYS];
     expect(listed.sort()).toEqual(everyKey);
+  });
+
+  test("documents no retired key", () => {
+    for (const key of Object.keys(RETIRED_CONFIG_KEYS)) expect(CONFIG_TEMPLATE).not.toContain(key);
   });
 
   test("documents owner_name, the name sessions speak to", () => {

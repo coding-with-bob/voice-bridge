@@ -302,7 +302,7 @@ describe("jevState — the router's own context, in the shape the replay measure
         recent_exchanges: [
           exchange({ id: "x1", action: "clarify", target_session_id: null, reply: "Which one?" }),
           exchange({ id: "x2", utterance: "start a fresh one", action: "new", reply: null }),
-          exchange({ id: "x3", utterance: "capital of France", action: "answer", target_session_id: null, reply: "Quick answer: Paris." }),
+          exchange({ id: "x3", utterance: "capital of France", action: "answer", target_session_id: null, reply: "Paris." }),
         ],
       }),
       "u",
@@ -311,7 +311,7 @@ describe("jevState — the router's own context, in the shape the replay measure
     );
     expect(state.exchanges).toEqual([
       { id: "x2", minutes_ago: 10, utterance: "start a fresh one", action: "new", target: "01234567", reply: null },
-      { id: "x3", minutes_ago: 10, utterance: "capital of France", action: "answer", target: null, reply: "Quick answer: Paris." },
+      { id: "x3", minutes_ago: 10, utterance: "capital of France", action: "answer", target: null, reply: "Paris." },
     ]);
   });
 });

@@ -565,8 +565,8 @@ cost a decision, a session birth and a session answer — about 20 s to first au
    the stripped question and the date, 20 s budget. It replies `ROUTE` when the answer would need
    a file, a session, the screen, a tool or the person's own data.
 
-An answer is spoken behind `quick_answer_prefix_hu` / `quick_answer_prefix_en` and logged as a
-sessionless `answer` entry; nothing is created or posted. Every non-pass — a closed gate, a
+An answer is spoken as it is, with no prefix (one that arrives in seconds is recognisably a
+quick answer), and logged as a sessionless `answer` entry; nothing is created or posted. Every non-pass — a closed gate, a
 classifier error or timeout, `ROUTE`, an answerer failure — goes on to the router as if the quick
 path had never run, with `quick.outcome: "routed"` and the reason on the ordinary entry.
 

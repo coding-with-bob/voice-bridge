@@ -46,13 +46,6 @@ export const BobConfigSchema = z.strictObject({
    */
   quick_answer_model: z.string().min(1),
   /**
-   * Spoken ahead of a quick answer, chosen by the language of the answer. It tells the person
-   * at once that no session was started — the one thing that separates a direct answer from a
-   * session's reply. Configurable like every other spoken sentence.
-   */
-  quick_answer_prefix_hu: z.string().min(1),
-  quick_answer_prefix_en: z.string().min(1),
-  /**
    * The model every spawned session runs on, stated on the launch rather than inherited.
    * Without `--model` Claude Code falls back to `~/.claude/settings.json`, so the owner
    * changing their own terminal default silently changes the voice bridge too — observed
@@ -143,6 +136,16 @@ export const BobConfigSchema = z.strictObject({
   });
 export type BobConfig = z.infer<typeof BobConfigSchema>;
 
+/**
+ * Keys the schema once had, each with why it went. Still an error in a config file — a key
+ * that is silently ignored lets the owner believe a setting works — but the loader names it
+ * as retired with the fix, instead of calling a key the template once documented unknown.
+ */
+export const RETIRED_CONFIG_KEYS: Readonly<Record<string, string>> = {
+  quick_answer_prefix_hu: "retired 2026-11-02: a quick answer is spoken without a prefix",
+  quick_answer_prefix_en: "retired 2026-11-02: a quick answer is spoken without a prefix",
+};
+
 export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   followup_window_min: 30,
   gc_idle_hours: 3,
@@ -153,8 +156,6 @@ export const DEFAULT_CONFIG: Omit<BobConfig, "home_dir"> = {
   omnigent_url: "http://127.0.0.1:6767",
   router_model: "claude-opus-5",
   quick_answer_model: "claude-sonnet-5-5",
-  quick_answer_prefix_hu: "Gyors válasz:",
-  quick_answer_prefix_en: "Quick answer:",
   session_model: "claude-opus-5",
   session_effort: "high",
   session_models: ["claude-opus-5", "claude-fable-5", "claude-sonnet-5"],

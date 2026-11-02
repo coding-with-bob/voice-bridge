@@ -86,7 +86,7 @@ describe("buildExchanges — the dialogue, reassembled at read time", () => {
     const exchanges = buildExchanges({
       decisions: [
         decision({
-          decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+          decision: { action: "answer", answer: "Paris.", spoken: "Paris." },
           target_session_id: null,
           executed: false,
           quick: { via: "keyword" },
@@ -98,7 +98,7 @@ describe("buildExchanges — the dialogue, reassembled at read time", () => {
     expect(exchanges[0]).toMatchObject({
       action: "answer",
       target_session_id: null,
-      reply: "Quick answer: Paris.",
+      reply: "Paris.",
     });
   });
 

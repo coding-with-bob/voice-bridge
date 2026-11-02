@@ -110,34 +110,3 @@ export async function quickAnswer(input: {
   if (ROUTE_PATTERN.test(text)) return { kind: "route", reason: "answerer said ROUTE", latency_ms: latencyMs };
   return { kind: "answer", text, latency_ms: latencyMs };
 }
-
-/**
- * Letters Hungarian writes and English never does. A German or Spanish answer can carry some
- * of them too; the cost of that mistake is a Hungarian prefix on a foreign sentence, which is
- * why a cheap test is good enough here.
- */
-const HUNGARIAN_LETTERS = /[áéíóöőúüű]/iu;
-
-/**
- * Unaccented Hungarian function words, for an answer that came back without its accents.
- * Chosen not to be English words ("a" and "is" are both, and are deliberately absent), and
- * two are required, so one stray "van" or "ami" in an English sentence does not flip it.
- */
-const HUNGARIAN_WORDS = new Set([
-  "az", "egy", "es", "hogy", "nem", "van", "vagy", "mint", "csak", "ami", "amely", "ez", "azt", "volt", "lesz", "kell", "meg",
-]);
-
-/** Hungarian by its letters or its function words; anything else is English. */
-export function answerLanguage(text: string): "hu" | "en" {
-  if (HUNGARIAN_LETTERS.test(text)) return "hu";
-  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
-  return words.filter((word) => HUNGARIAN_WORDS.has(word)).length >= 2 ? "hu" : "en";
-}
-
-/**
- * What is said out loud: the answer behind a fixed prefix, so a person who expected a
- * session to start hears at once that this was answered directly instead.
- */
-export function spokenAnswer(answer: string, prefixes: { hu: string; en: string }): string {
-  return `${prefixes[answerLanguage(answer)]} ${answer}`;
-}

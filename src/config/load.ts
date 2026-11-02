@@ -8,7 +8,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { BobConfigSchema, DEFAULT_CONFIG, type BobConfig } from "../contracts/config.ts";
+import { BobConfigSchema, DEFAULT_CONFIG, RETIRED_CONFIG_KEYS, type BobConfig } from "../contracts/config.ts";
 
 export const CONFIG_FILENAME = "defaults.yaml";
 
@@ -67,6 +67,7 @@ export function loadConfig(options: { homeDir?: string } = {}): LoadedConfig {
   const homeDir = resolveHomeDir(options.homeDir);
   const paths = pathsFor(homeDir);
   const fileValues = existsSync(paths.configFile) ? readConfigFile(paths.configFile) : null;
+  if (fileValues) rejectRetiredKeys(fileValues, paths.configFile);
 
   const merged = { home_dir: homeDir, ...DEFAULT_CONFIG, ...(fileValues ?? {}) };
   const parsed = BobConfigSchema.safeParse(merged);
@@ -91,6 +92,13 @@ export function loadConfig(options: { homeDir?: string } = {}): LoadedConfig {
     paths,
     source: fileValues ? "file" : "defaults",
   };
+}
+
+function rejectRetiredKeys(fileValues: Record<string, unknown>, configFile: string): void {
+  const retired = Object.keys(fileValues).filter((key) => Object.hasOwn(RETIRED_CONFIG_KEYS, key));
+  if (retired.length === 0) return;
+  const issues = retired.map((key) => `  ${key}: ${RETIRED_CONFIG_KEYS[key]}; delete this key.`).join("\n");
+  throw new ConfigError(`Invalid configuration in ${configFile}:\n${issues}`);
 }
 
 function readConfigFile(configFile: string): Record<string, unknown> {

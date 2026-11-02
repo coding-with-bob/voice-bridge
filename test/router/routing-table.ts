@@ -1178,7 +1178,7 @@ export const ROUTING_TABLE: RoutingCase[] = [
     quick: { jev: QUICK_PASS, answer: "A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le." },
     expect: {
       action: "answer",
-      spoken: "Gyors válasz: A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le.",
+      spoken: "A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le.",
       quick: { via: "keyword" },
       jevAsked: false,
       answererAsked: true,
@@ -1194,7 +1194,7 @@ export const ROUTING_TABLE: RoutingCase[] = [
     quick: { jev: QUICK_PASS, answer: "It means the school is a member of the Council of British International Schools." },
     expect: {
       action: "answer",
-      spoken: "Quick answer: It means the school is a member of the Council of British International Schools.",
+      spoken: "It means the school is a member of the Council of British International Schools.",
       quick: { via: "jev" },
       jevAsked: true,
       answererAsked: true,
@@ -1276,7 +1276,7 @@ export const ROUTING_TABLE: RoutingCase[] = [
     quick: { jev: QUICK_PASS, answer: "Paris is the capital of France." },
     expect: {
       action: "answer",
-      spoken: "Quick answer: Paris is the capital of France.",
+      spoken: "Paris is the capital of France.",
       quick: { via: "keyword" },
       jevAsked: false,
       answererAsked: true,

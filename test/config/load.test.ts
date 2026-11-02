@@ -178,6 +178,21 @@ describe("loadConfig — malformed config is a hard, explained error", () => {
     expectConfigError(() => loadConfig({ homeDir: dir }), "folowup_window_min");
   });
 
+  /**
+   * A key that once existed and was removed is still an error — ignoring it would leave the
+   * owner believing a setting works — but the message says it was retired and to delete it,
+   * rather than calling a key the template once documented "unrecognized".
+   */
+  test("a retired key names itself and says to delete it", () => {
+    write('quick_answer_prefix_hu: "Gyors válasz:"\nquick_answer_prefix_en: "Quick answer:"\n');
+    expectConfigError(
+      () => loadConfig({ homeDir: dir }),
+      "quick_answer_prefix_hu: retired",
+      "quick_answer_prefix_en: retired",
+      "delete",
+    );
+  });
+
   test("a home_dir that contradicts where the config actually lives", () => {
     write('home_dir: "/tmp/somewhere-else"\n');
     expectConfigError(() => loadConfig({ homeDir: dir }), "home_dir", dir);

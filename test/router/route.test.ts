@@ -941,7 +941,7 @@ describe("the quick path — answered directly, before the router", () => {
     throw new Error("the router model must not be asked");
   };
 
-  test("an open gate answers: spoken behind the prefix, logged sessionless, nothing dispatched", async () => {
+  test("an open gate answers: spoken as it is, logged sessionless, nothing dispatched", async () => {
     const { deps, spoken, messages, created } = harness({
       modelCall: unusedRouter,
       quick: { askJev: async () => passing, answerCall: answering("Paris is the capital of France.") },
@@ -951,10 +951,10 @@ describe("the quick path — answered directly, before the router", () => {
     expect(result.decision).toEqual({
       action: "answer",
       answer: "Paris is the capital of France.",
-      spoken: "Quick answer: Paris is the capital of France.",
+      spoken: "Paris is the capital of France.",
     });
-    expect(result.spoken).toBe("Quick answer: Paris is the capital of France.");
-    expect(spoken).toEqual(["Quick answer: Paris is the capital of France."]);
+    expect(result.spoken).toBe("Paris is the capital of France.");
+    expect(spoken).toEqual(["Paris is the capital of France."]);
     expect(messages).toEqual([]);
     expect(created).toEqual([]);
     expect(result.executed).toBe(false);
@@ -991,7 +991,7 @@ describe("the quick path — answered directly, before the router", () => {
 
     expect(asked).toBe(0);
     expect(question).toBe("Mi a Kuramoto-modell?");
-    expect(spoken).toEqual(["Gyors válasz: A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le."]);
+    expect(spoken).toEqual(["A Kuramoto-modell csatolt oszcillátorok szinkronizációját írja le."]);
     expect(result.quick).toEqual({ via: "keyword" });
     expect(logOf().at(-1)!.utterance).toBe("Gyors válasz. Mi a Kuramoto-modell?");
   });
@@ -1117,7 +1117,7 @@ describe("the quick path — answered directly, before the router", () => {
     });
     const result = await route("what is the capital of France", deps);
     expect(result.decision.action).toBe("answer");
-    expect(result.spoken).toBe("Quick answer: Paris.");
+    expect(result.spoken).toBe("Paris.");
     expect(spoken).toEqual([]);
     expect(logOf().at(-1)!.decision?.action).toBe("answer");
   });

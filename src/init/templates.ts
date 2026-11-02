@@ -187,12 +187,6 @@ export const CONFIG_TEMPLATE = `# Hey Bob — configuration (contract C3).
 # Default: "claude-sonnet-5-5".
 # quick_answer_model: "claude-sonnet-5-5"
 
-# Spoken ahead of a quick answer, so you hear at once that no session was started. Picked by
-# the language of the answer: Hungarian by its letters or function words, English otherwise.
-# Default: "Gyors válasz:" and "Quick answer:".
-# quick_answer_prefix_hu: "Gyors válasz:"
-# quick_answer_prefix_en: "Quick answer:"
-
 # What every spawned session runs on. Stated here rather than inherited: without the flags,
 # Claude Code takes whatever ~/.claude/settings.json currently holds, so changing your own
 # terminal default would silently change the voice bridge too.
@@ -298,8 +292,6 @@ export const CONFIG_TEMPLATE_KEYS = [
   "elevenlabs_speed",
   "router_model",
   "quick_answer_model",
-  "quick_answer_prefix_hu",
-  "quick_answer_prefix_en",
   "session_model",
   "session_effort",
   "session_models",

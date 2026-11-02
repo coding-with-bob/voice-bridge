@@ -130,9 +130,9 @@ describe("C8 answer decision", () => {
     const parsed = AnswerDecisionSchema.parse({
       action: "answer",
       answer: "Paris.",
-      spoken: "Quick answer: Paris.",
+      spoken: "Paris.",
     });
-    expect(parsed.spoken).toBe("Quick answer: Paris.");
+    expect(parsed.spoken).toBe("Paris.");
   });
 
   test("an empty answer is not an answer", () => {
@@ -196,7 +196,7 @@ describe("C5 decision log entry, with the quick path", () => {
   };
   const answered = {
     ...routed,
-    decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+    decision: { action: "answer", answer: "Paris.", spoken: "Paris." },
     model: "claude-sonnet-5-5",
     target_session_id: null,
     executed: false,

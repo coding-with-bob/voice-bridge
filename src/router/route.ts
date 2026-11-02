@@ -52,7 +52,7 @@ import { clearPauseMarker } from "../say/pause.ts";
 import { ClipboardImageError } from "../visual/clipboard.ts";
 import { codeGate, jevGate, quickLogFor, type JevHistory } from "./quick/gate.ts";
 import type { JevResult, JevState } from "./quick/jev.ts";
-import { quickAnswer, spokenAnswer } from "./quick/answer.ts";
+import { quickAnswer } from "./quick/answer.ts";
 
 /** Own-tool sessions run without approval friction, per D10. */
 export const PERMISSION_MODE = "bypassPermissions";
@@ -522,10 +522,7 @@ async function answerDirectly(
   deps: RouteDeps,
   now: () => Date,
 ): Promise<RouteResult> {
-  const spoken = spokenAnswer(quick.answer, {
-    hu: deps.config.quick_answer_prefix_hu,
-    en: deps.config.quick_answer_prefix_en,
-  });
+  const spoken = quick.answer;
   const decision: AnswerDecision = { action: "answer", answer: quick.answer, spoken };
   const entry: DecisionLogEntry = {
     ts: now().toISOString(),

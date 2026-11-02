@@ -233,7 +233,7 @@ describe("renderLogEvent", () => {
       ts: decision().ts,
       entry: decision({
         utterance: "what is the capital of France",
-        decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+        decision: { action: "answer", answer: "Paris.", spoken: "Paris." },
         model: "claude-sonnet-5-5",
         latency_ms: 2100,
         target_session_id: null,
@@ -241,7 +241,7 @@ describe("renderLogEvent", () => {
         quick: { via: "jev", model: "jev-1.13.0", latency_ms: 190 },
       }),
     });
-    expect(line).toContain('answer · "what is the capital of France" → "Quick answer: Paris." · 2100ms');
+    expect(line).toContain('answer · "what is the capital of France" → "Paris." · 2100ms');
     expect(line).toContain("[quick: jev 190ms]");
     // Sessionless by definition: saying so on every answer would be noise.
     expect(line).not.toContain("not executed");
@@ -253,14 +253,14 @@ describe("renderLogEvent", () => {
       kind: "decision",
       ts: decision().ts,
       entry: decision({
-        decision: { action: "answer", answer: "One.\n\nTwo.", spoken: "Quick answer: One.\n\nTwo." },
+        decision: { action: "answer", answer: "One.\n\nTwo.", spoken: "One.\n\nTwo." },
         target_session_id: null,
         executed: false,
         quick: { via: "keyword" },
       }),
     });
     expect(line).not.toContain("\n");
-    expect(line).toContain('→ "Quick answer: One. Two."');
+    expect(line).toContain('→ "One. Two."');
   });
 
   test("a keyword answer says the keyword forced it", () => {
@@ -268,7 +268,7 @@ describe("renderLogEvent", () => {
       kind: "decision",
       ts: decision().ts,
       entry: decision({
-        decision: { action: "answer", answer: "Paris.", spoken: "Quick answer: Paris." },
+        decision: { action: "answer", answer: "Paris.", spoken: "Paris." },
         target_session_id: null,
         executed: false,
         quick: { via: "keyword" },
